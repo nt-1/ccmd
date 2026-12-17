@@ -16,35 +16,45 @@ far. Anything marked **Open** is still to be decided.
 
 ## 1. Principles
 
-**The analogy: CCMD is the control tower; agents are the planes.**
-Pilots fly their own planes. The tower doesn't fly anything. It knows where
-everyone is, gives clearances, keeps the log, and makes sure handovers between
-controllers lose nothing.
+CCMD is **Kubernetes for AI agents**: a control plane that schedules work onto
+agents and keeps shared state, while the agents do the actual work. (Or, less
+technically: the control tower, not the pilot.)
 
-1. **Tower, not pilot.** Claude, Codex and Gemini run themselves, on your
-   subscriptions. CCMD launches them, advises and watches, but never sits
-   inside their calls. "Cost" means how much of each plan's quota is used.
-2. **One shared logbook.** Everything any agent or person learns or decides
-   goes in one memory that all of them can read. Your local files count too,
-   referenced in place and private unless you share them.
-3. **Standard handover briefing.** Every transfer of work (agent to agent,
-   step to step, person to person) uses the same short briefing: goal, what's
-   done, what was decided and why, and what "done" means. Risky steps wait
-   for a human's OK.
-4. **Clearance comes from the tower.** Rules hold because CCMD controls the
-   things agents need (task assignment, write access, credentials, merge
-   rights), not because agents are asked nicely. This is what lets several
-   people's agents share a project.
+| Kubernetes | CCMD |
+|---|---|
+| `kubectl` + contexts | `ccmd` + `ccmd use local\|cloud\|team` |
+| Control plane / API server | CCMD API |
+| etcd (source of truth) | Postgres |
+| Node + kubelet | Your machine + `ccmd runner` |
+| Pod | An agent session (Claude, Codex, Gemini) |
+| Admission controller / RBAC | Rules (OPA later) |
 
-**How we build it** (engineering rules, not principles):
-- *One radio frequency:* all logic lives in the CCMD API. The `ccmd` CLI (Go)
-  and the MCP server are thin ways to talk to it. Local today, cloud or team
-  tomorrow, by changing one setting.
-- *Never keep a plane waiting:* the agent's path is API → Postgres only.
-  Kafka gets events afterwards, so it can be down without blocking anyone.
-- *Postgres is the source of truth for memory;* the markdown folder is a
-  two-way mirror for humans and SilverBullet.
-- *Open source, local first, GCP later.*
+Four principles, each a well-known one:
+
+1. **Control plane, not data plane.** Agents run themselves on your
+   subscriptions. CCMD schedules, advises and watches, but never sits inside
+   their calls. "Cost" means quota used per plan.
+2. **Single source of truth (SSOT).** One shared memory that every agent and
+   person reads and writes. Local files count too, referenced in place and
+   private unless shared.
+3. **Design by contract.** Every transfer of work (agent to agent, step to
+   step, person to person) uses the same handoff contract: goal, what's done,
+   decisions and why, and what "done" means. Risky steps wait for a human.
+4. **Least privilege.** Rules hold because CCMD controls what agents need
+   (task assignment, write access, credentials, merge rights), not because
+   agents are asked nicely. This is what lets several people's agents share
+   a project.
+
+**Engineering rules:**
+- *API first, thin clients.* All logic in the CCMD API; the `ccmd` CLI (Go)
+  and the MCP server only talk to it.
+- *Transactional outbox.* The agent's path is API → Postgres only; events
+  reach Kafka afterwards, so Kafka can be down without blocking anyone.
+- *Postgres is the SSOT for memory;* markdown in `memory/` is a two-way
+  mirror for humans and SilverBullet.
+- *12-factor, open source.* Same build runs locally with docker compose and
+  on GCP, configured by environment.
+- *KISS / YAGNI.* v1 proves one use case; everything else waits.
 
 ## 2. Key use cases
 
