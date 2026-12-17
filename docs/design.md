@@ -16,39 +16,35 @@ far. Anything marked **Open** is still to be decided.
 
 ## 1. Principles
 
-1. **Control plane, not runtime.** The agents run their own loops, under their
-   own subscriptions. CCMD offers tools, launches agents, observes and
-   advises. It does not proxy or meter LLM calls. (Lesson from Ming: there the
-   platform owned the loop; here it does not.)
-2. **Subscriptions first.** Claude, ChatGPT and Gemini are on subscriptions,
-   so cost means *quota used against plan limits*, plus an "API-equivalent"
-   estimate. No design that breaks subscription logins (e.g. an API proxy).
-3. **The handoff contract is the core primitive.** Every transfer of work, from
-   agent to agent, step to step, or person to person, uses the same structured
-   handoff. Use cases 1, 2 and 3 are all built on it.
-4. **Rules are enforced by gating resources, not by asking agents.** Agents
-   can ignore instructions. The platform's power comes from what it controls:
-   task assignment, write access to shared memory and repos, credentials, and
-   merge or release rights.
-5. **Memory is markdown in git.** Humans and agents read and edit the same
-   files. Agents write through CCMD's tools; humans browse and fix in
-   SilverBullet; git gives history and review.
-6. **Everything is an event.** Tasks, handoffs, chain steps, rule checks and
-   usage reports are events on Kafka. State views (inbox, costs, evals) are
-   consumers of that log.
-7. **Hub and spoke, multi-user from day one.** A central server holds shared
-   memory, rules and coordinating agents. A thin local runner on each person's
-   machine connects their agents.
-8. **Open source, local first.** Every building block is open source. The whole
-   stack runs locally with `docker compose`; production runs on GCP.
-9. **API first; the CLI and MCP are thin clients.** All logic lives in the
-   CCMD API. The `ccmd` CLI ("Central Command", written in Go) is the
-   main client for humans and local agents; the MCP server serves browser
-   agents and MCP-native tools. The API's address is a setting (`ccmd use
-   local|cloud|team`), so local-first evolves into server and collaboration
-   by configuration, not rewrite.
-10. **Humans in the loop by default.** Chains pause for approval before steps
-   that write code or spend significant quota, until trust is earned.
+**The analogy: CCMD is the control tower; agents are the planes.**
+Pilots fly their own planes. The tower doesn't fly anything. It knows where
+everyone is, gives clearances, keeps the log, and makes sure handovers between
+controllers lose nothing.
+
+1. **Tower, not pilot.** Claude, Codex and Gemini run themselves, on your
+   subscriptions. CCMD launches them, advises and watches, but never sits
+   inside their calls. "Cost" means how much of each plan's quota is used.
+2. **One shared logbook.** Everything any agent or person learns or decides
+   goes in one memory that all of them can read. Your local files count too,
+   referenced in place and private unless you share them.
+3. **Standard handover briefing.** Every transfer of work (agent to agent,
+   step to step, person to person) uses the same short briefing: goal, what's
+   done, what was decided and why, and what "done" means. Risky steps wait
+   for a human's OK.
+4. **Clearance comes from the tower.** Rules hold because CCMD controls the
+   things agents need (task assignment, write access, credentials, merge
+   rights), not because agents are asked nicely. This is what lets several
+   people's agents share a project.
+
+**How we build it** (engineering rules, not principles):
+- *One radio frequency:* all logic lives in the CCMD API. The `ccmd` CLI (Go)
+  and the MCP server are thin ways to talk to it. Local today, cloud or team
+  tomorrow, by changing one setting.
+- *Never keep a plane waiting:* the agent's path is API → Postgres only.
+  Kafka gets events afterwards, so it can be down without blocking anyone.
+- *Postgres is the source of truth for memory;* the markdown folder is a
+  two-way mirror for humans and SilverBullet.
+- *Open source, local first, GCP later.*
 
 ## 2. Key use cases
 
@@ -90,7 +86,7 @@ keeps an audit trail.
  │ runner: launches headless    │◀─tasks───── │ Policy (OPA, later)         │
  │ CLIs for chain steps         │             │ Postgres + pgvector         │
  └──────────────────────────────┘             │ Kafka (event log)           │
-                                              │ Memory: markdown in git     │
+                                              │ Memory: Postgres + md mirror│
               Human ──browser──▶ SilverBullet │   ◀── SilverBullet UI       │
                                               └─────────────────────────────┘
 ```
@@ -101,7 +97,7 @@ keeps an audit trail.
 | State | Postgres + pgvector | Tasks, chains, agents, people, search index over memory |
 | Event log | Apache Kafka (KRaft, single node locally) | Every event; drives chains, audit, views |
 | Usage | OpenTelemetry Collector | Receives OTel from the three CLIs, publishes to Kafka |
-| Memory | Markdown files in git (`memory/`) | Source of truth for shared memory |
+| Memory | Postgres (source of truth), mirrored to markdown in `memory/` | Shared memory; the mirror is what humans and SilverBullet read and edit |
 | Human UI for memory | SilverBullet | Browse, edit, query memory. Personal window, not the rules engine |
 | Rules | Open Policy Agent | Deferred: rules live in code until UC3 is real |
 | CLI | `ccmd`, in Go | `recall`, `remember`, `handoff`, `chain run`, `use <endpoint>`… Startup time matters: Python ~100-300 ms, Go ~10 ms per call |
@@ -200,30 +196,39 @@ open_questions: []
 checkpoint: auto | approve
 ```
 
-## 5. Open questions
+## 5. Memory model (v1)
+Each memory item has:
+- **scope:** a person, a project, or shared
+- **kind:** fact, decision, preference or note
+- **text**, plus **who wrote it** (agent and person)
+- **file references** using named roots (`work:/ccmd/docs/design.md`)
+- **replaces:** the item it supersedes, so outdated facts are retired, not piled up
+
+Anyone can write to their own scope. Shared scope stays open until there are
+other users.
+
+## 6. Open questions
 - Python vs TypeScript for the server (Python assumed, matching Ming).
-- How memory is organised: per person, per project, shared; and who may write
-  where.
 - Which quota numbers each CLI actually exposes, and how to estimate the rest.
 - Auth for multiple people (when UC3 starts).
 - When to bring in OPA.
 - Hermes: confirm license and that a custom memory provider can cover all of
   its memory (not just part of it); check Claude Code and Gemini support.
-- Proposed for reliability and latency (to confirm): keep Kafka off the
-  synchronous path (write to Postgres, then publish via an outbox), and make
-  Postgres the source of truth for memory writes with the markdown folder as
-  a two-way mirror, so git is never on an agent's critical path.
 
-## 6. Plan
-1. Principles and scope — this document. ← *now*
-2. Memory model: what is stored, who writes, conflicts, staleness.
+## 7. Plan
+1. Principles and scope — this document. ✓
+2. Memory model — v1 shape in section 5. ✓ (refine as we build)
 3. Delegation, chains and cost tracking: handoff contract, recipes, numbers.
    Includes the coordinator design: Hermes as a library, its CCMD memory
    provider, and which jobs it owns.
-4. Thin first version: MCP server + shared instructions, wired into one agent.
-   API plus the `ccmd` CLI (`connect`, `root`, `recall`, `remember`,
-   `handoff`, `mcp`), documented in AGENTS.md. MCP over HTTP with
-   OAuth from the start; tested through a tunnel, then
-   deployed to Cloud Run so browser agents can connect.
+4. **Thin first version — proves use case 1 only**, between Claude Code and
+   Codex on one Mac: `ccmd handoff` in one, `ccmd pickup` in the other with
+   full context, both reading and writing shared memory, and `ccmd usage`
+   showing what each used. Out of scope: chains, Hermes, policy rules,
+   multiple users, browser connector.
+   Builds the API plus the `ccmd` CLI (`connect`, `root`, `recall`,
+   `remember`, `handoff`, `pickup`, `usage`, `mcp`), documented in AGENTS.md.
+4b. Public MCP over HTTP with OAuth, tested through a tunnel, then deployed
+   to Cloud Run so browser agents and Claude projects can connect.
 5. Coordinator v1: Hermes connected over MCP with the CCMD memory
    provider, running fixed chain recipes and one scheduled job.
