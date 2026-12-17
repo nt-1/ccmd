@@ -124,6 +124,32 @@ authenticated URL:
 - Note (Dec 2026): Gemini web custom apps are US-only, personal accounts,
   English. From the UK, Gemini CLI is the Gemini route for now.
 
+### Connecting tools: `ccmd connect`
+Integration must take one command.
+- `ccmd connect` detects installed agents (Claude Code, Codex, Gemini CLI,
+  Claude Desktop…) and for each: registers ccmd as an MCP server, installs a
+  short ccmd skill or instructions block, and points its telemetry at the
+  collector. `ccmd disconnect` reverts everything; `ccmd doctor` checks it.
+- The same binary serves MCP over stdio (`ccmd mcp`), so local MCP clients
+  launch it directly. One binary: CLI, MCP server, runner.
+- `ccmd connect web` prints the one URL to paste into ChatGPT, claude.ai or
+  Gemini web connector settings (tunnel locally, Cloud Run later). That paste
+  is the only manual step, imposed by each provider.
+
+### Local files as memory: named roots
+When local, existing files and folders are memory **in place**, not copied.
+- **Named roots:** `ccmd root add ~/Documents/Work --as work`. Memory stores
+  portable references like `work:/central/docs/design.md`; each machine
+  translates them to its own full path. Raw absolute paths are machine
+  specific and break on a server or a colleague's laptop.
+- **Full paths for agents:** ccmd always hands agents absolute, resolved
+  paths, so relative paths and `~` never break across working directories,
+  sandboxes or mounts.
+- **Scope:** only registered roots are indexed, never the whole disk;
+  `.gitignore` and `.ccmdignore` are respected; the index watches for changes.
+- **Private by default:** local file content stays local. Only references and
+  explicitly shared content go to the server.
+
 ### Kafka topics (first cut)
 - `tasks` — created, claimed, completed, failed
 - `handoffs` — handoff contract published
@@ -195,7 +221,8 @@ checkpoint: auto | approve
    Includes the coordinator design: Hermes as a library, its CENTRAL memory
    provider, and which jobs it owns.
 4. Thin first version: MCP server + shared instructions, wired into one agent.
-   API plus the `ccmd` CLI, documented in AGENTS.md. MCP over HTTP with
+   API plus the `ccmd` CLI (`connect`, `root`, `recall`, `remember`,
+   `handoff`, `mcp`), documented in AGENTS.md. MCP over HTTP with
    OAuth from the start; tested through a tunnel, then
    deployed to Cloud Run so browser agents can connect.
 5. Coordinator v1: Hermes connected over MCP with the CENTRAL memory
