@@ -8,7 +8,7 @@ Status: **design phase**. Start with [docs/design.md](docs/design.md).
 
 ## Run the local stack
 
-Needs Docker.
+Needs Docker. The passwords below are local development defaults only.
 
 ```sh
 cp .env.example .env   # optional
@@ -29,5 +29,9 @@ To send agent usage to the collector, see [docs/agent-telemetry.md](docs/agent-t
 ## Layout
 
 - `docs/` — design and decisions
-- `memory/` — shared memory (markdown, also the SilverBullet space)
+- `examples/memory/` — example memory pages (your real memory lives in `~/.ccmd/memory`, outside the repo)
 - `ops/` — config for the local stack
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE).

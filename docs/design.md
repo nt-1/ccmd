@@ -50,8 +50,8 @@ Four principles, each a well-known one:
   and the MCP server only talk to it.
 - *Transactional outbox.* The agent's path is API → Postgres only; events
   reach Kafka afterwards, so Kafka can be down without blocking anyone.
-- *Postgres is the SSOT for memory;* markdown in `memory/` is a two-way
-  mirror for humans and SilverBullet.
+- *Postgres is the SSOT for memory;* markdown in `~/.ccmd/memory` is a
+  two-way mirror for humans and SilverBullet.
 - *12-factor, open source.* Same build runs locally with docker compose and
   on GCP, configured by environment.
 - *KISS / YAGNI.* v1 proves one use case; everything else waits.
@@ -107,7 +107,7 @@ keeps an audit trail.
 | State | Postgres + pgvector | Tasks, chains, agents, people, search index over memory |
 | Event log | Apache Kafka (KRaft, single node locally) | Every event; drives chains, audit, views |
 | Usage | OpenTelemetry Collector | Receives OTel from the three CLIs, publishes to Kafka |
-| Memory | Postgres (source of truth), mirrored to markdown in `memory/` | Shared memory; the mirror is what humans and SilverBullet read and edit |
+| Memory | Postgres (source of truth), mirrored to markdown in `~/.ccmd/memory` (outside the repo) | Shared memory; the mirror is what humans and SilverBullet read and edit |
 | Human UI for memory | SilverBullet | Browse, edit, query memory. Personal window, not the rules engine |
 | Rules | Open Policy Agent | Deferred: rules live in code until UC3 is real |
 | CLI | `ccmd`, in Go | `recall`, `remember`, `handoff`, `chain run`, `use <endpoint>`… Startup time matters: Python ~100-300 ms, Go ~10 ms per call |
@@ -166,8 +166,8 @@ When local, existing files and folders are memory **in place**, not copied.
 
 ### GCP mapping
 Cloud Run (API, policy), Cloud SQL (Postgres), Google Managed Service for
-Apache Kafka, Cloud Run or a small VM for SilverBullet (lesson from Ming docs:
-SilverBullet on GCP was easy; watch git sync and don't run git as root).
+Apache Kafka, Cloud Run or a small VM for SilverBullet (SilverBullet on GCP
+is straightforward; watch git sync and don't run git as root).
 
 ### Coordinator: Hermes Agent
 Hermes is an always-on open-source agent with persistent memory, self-written
@@ -193,7 +193,7 @@ How it fits CCMD:
 
 ```yaml
 id: hof_...
-from: {person: antoine, agent: claude-code, session: ...}
+from: {person: alice, agent: claude-code, session: ...}
 to:   {agent: codex | any, person: optional}
 goal: one sentence
 done_means: testable completion criteria
@@ -218,7 +218,7 @@ Anyone can write to their own scope. Shared scope stays open until there are
 other users.
 
 ## 6. Open questions
-- Python vs TypeScript for the server (Python assumed, matching Ming).
+- Python vs TypeScript for the server (Python assumed).
 - Which quota numbers each CLI actually exposes, and how to estimate the rest.
 - Auth for multiple people (when UC3 starts).
 - When to bring in OPA.

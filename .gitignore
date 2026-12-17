@@ -3,6 +3,8 @@
 __pycache__/
 *.pyc
 .DS_Store
+# Real memory must never be committed
+/memory/
 # SilverBullet internal state
-memory/_plug/
-memory/.silverbullet*
+examples/memory/_plug/
+examples/memory/.silverbullet*

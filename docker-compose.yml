@@ -69,7 +69,7 @@ services:
     environment:
       SB_USER: ${SB_USER:-ccmd:ccmd}
     volumes:
-      - ./memory:/space
+      - ${CCMD_MEMORY_DIR:-${HOME}/.ccmd/memory}:/space
 
 volumes:
   pgdata:
