@@ -42,7 +42,7 @@ far. Anything marked **Open** is still to be decided.
 8. **Open source, local first.** Every building block is open source. The whole
    stack runs locally with `docker compose`; production runs on GCP.
 9. **API first; the CLI and MCP are thin clients.** All logic lives in the
-   CENTRAL API. The `ccmd` CLI ("Central Command", name to confirm) is the
+   CENTRAL API. The `ccmd` CLI ("Central Command", written in Go) is the
    main client for humans and local agents; the MCP server serves browser
    agents and MCP-native tools. The API's address is a setting (`ccmd use
    local|cloud|team`), so local-first evolves into server and collaboration
@@ -104,7 +104,7 @@ keeps an audit trail.
 | Memory | Markdown files in git (`memory/`) | Source of truth for shared memory |
 | Human UI for memory | SilverBullet | Browse, edit, query memory. Personal window, not the rules engine |
 | Rules | Open Policy Agent | Deferred: rules live in code until UC3 is real |
-| CLI | `ccmd` (Go or Python, open) | `recall`, `remember`, `handoff`, `chain run`, `use <endpoint>`… Startup time matters: Python ~100-300 ms, Go ~10 ms per call |
+| CLI | `ccmd`, in Go | `recall`, `remember`, `handoff`, `chain run`, `use <endpoint>`… Startup time matters: Python ~100-300 ms, Go ~10 ms per call |
 | Local runner | `ccmd runner` (same binary) | Launches headless CLIs, connects them to the server |
 | Coordinator agent | Hermes Agent (Nous Research, open source), used as a Python library | Step 3. Routing, chains, scheduled jobs, phone access via messaging. Uses a CENTRAL memory provider plugin |
 | Coordinator model | DeepSeek or Mistral, via the coordinator | Deferred. Note: whatever it sees leaves the machine |
@@ -180,7 +180,6 @@ checkpoint: auto | approve
   where.
 - Which quota numbers each CLI actually exposes, and how to estimate the rest.
 - Auth for multiple people (when UC3 starts).
-- CLI name (`ccmd` proposed; `cc` clashes with the C compiler) and language (Go vs Python).
 - When to bring in OPA.
 - Hermes: confirm license and that a custom memory provider can cover all of
   its memory (not just part of it); check Claude Code and Gemini support.
