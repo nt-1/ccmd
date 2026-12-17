@@ -99,7 +99,8 @@ keeps an audit trail.
 | Human UI for memory | SilverBullet | Browse, edit, query memory. Personal window, not the rules engine |
 | Rules | Open Policy Agent | Deferred: rules live in code until UC3 is real |
 | Local runner | Small Python daemon | Launches headless CLIs, connects them to the server |
-| Router LLM | DeepSeek or Mistral API | Deferred. Note: whatever it sees leaves the machine |
+| Coordinator agent | Hermes Agent (Nous Research, open source), used as a Python library | Step 3. Routing, chains, scheduled jobs, phone access via messaging. Uses a CENTRAL memory provider plugin |
+| Coordinator model | DeepSeek or Mistral, via the coordinator | Deferred. Note: whatever it sees leaves the machine |
 
 ### Kafka topics (first cut)
 - `tasks` — created, claimed, completed, failed
@@ -113,6 +114,26 @@ keeps an audit trail.
 Cloud Run (API, policy), Cloud SQL (Postgres), Google Managed Service for
 Apache Kafka, Cloud Run or a small VM for SilverBullet (lesson from Ming docs:
 SilverBullet on GCP was easy; watch git sync and don't run git as root).
+
+### Coordinator: Hermes Agent
+Hermes is an always-on open-source agent with persistent memory, self-written
+skills, a scheduler, subagents, MCP client support and messaging gateways.
+Its memory, model, context engine and execution environment are all plugins,
+and it can be embedded as a Python library.
+
+How it fits CENTRAL:
+- **Just another agent.** It connects to CENTRAL over MCP like Claude, Codex
+  and Gemini. CENTRAL stays the source of truth; Hermes is not the platform.
+- **CENTRAL memory provider plugin.** Hermes reads and writes CENTRAL's shared
+  memory instead of keeping its own, so there is no second memory silo.
+- **Jobs it takes on:** choosing the next hop in chains (after fixed recipes
+  prove out), scheduled jobs (memory tidy-up, delegation evals, morning
+  summary), and a front door from the phone (Telegram, Slack…).
+- **Launching agents** goes through CENTRAL's local runner. Hermes can hand
+  turns to Codex natively; Claude Code and Gemini support is unconfirmed.
+- **Exit plan.** If Hermes fights the design, replace it with a small
+  coordinator on Pydantic AI, smolagents or LangGraph. Cheap, because all
+  integration goes through MCP and the handoff contract.
 
 ## 4. The handoff contract (draft)
 
@@ -137,10 +158,20 @@ checkpoint: auto | approve
   where.
 - Which quota numbers each CLI actually exposes, and how to estimate the rest.
 - Auth for multiple people (when UC3 starts).
-- When to bring in OPA and the router LLM.
+- When to bring in OPA.
+- Hermes: confirm license and that a custom memory provider can cover all of
+  its memory (not just part of it); check Claude Code and Gemini support.
+- Proposed for reliability and latency (to confirm): keep Kafka off the
+  synchronous path (write to Postgres, then publish via an outbox), and make
+  Postgres the source of truth for memory writes with the markdown folder as
+  a two-way mirror, so git is never on an agent's critical path.
 
 ## 6. Plan
 1. Principles and scope — this document. ← *now*
 2. Memory model: what is stored, who writes, conflicts, staleness.
 3. Delegation, chains and cost tracking: handoff contract, recipes, numbers.
+   Includes the coordinator design: Hermes as a library, its CENTRAL memory
+   provider, and which jobs it owns.
 4. Thin first version: MCP server + shared instructions, wired into one agent.
+5. Coordinator v1: Hermes connected over MCP with the CENTRAL memory
+   provider, running fixed chain recipes and one scheduled job.
