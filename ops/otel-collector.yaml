@@ -1,0 +1,26 @@
+# Receives OpenTelemetry from Claude Code, Codex CLI and Gemini CLI and
+# publishes it to the Kafka `usage` topic. See docs/agent-telemetry.md.
+receivers:
+  otlp:
+    protocols:
+      grpc: {endpoint: 0.0.0.0:4317}
+      http: {endpoint: 0.0.0.0:4318}
+
+processors:
+  batch: {}
+
+exporters:
+  debug:
+    verbosity: basic
+  kafka:
+    brokers: [kafka:19092]
+    encoding: otlp_json
+    logs: {topic: usage}
+    metrics: {topic: usage}
+    traces: {topic: usage}
+
+service:
+  pipelines:
+    logs:    {receivers: [otlp], processors: [batch], exporters: [kafka, debug]}
+    metrics: {receivers: [otlp], processors: [batch], exporters: [kafka, debug]}
+    traces:  {receivers: [otlp], processors: [batch], exporters: [kafka, debug]}

@@ -1,0 +1,146 @@
+---
+title: CENTRAL design
+status: draft
+updated: 2026-12-17
+---
+
+# CENTRAL: design
+
+CENTRAL is a control plane for a person's (and later a group's) AI agents:
+Claude Code, Codex CLI and Gemini CLI to start. It gives them shared memory,
+moves work between them, runs chains of agents, tracks what they use, and
+enforces group rules.
+
+This document records the principles, use cases and architecture agreed so
+far. Anything marked **Open** is still to be decided.
+
+## 1. Principles
+
+1. **Control plane, not runtime.** The agents run their own loops, under their
+   own subscriptions. CENTRAL offers tools, launches agents, observes and
+   advises. It does not proxy or meter LLM calls. (Lesson from Ming: there the
+   platform owned the loop; here it does not.)
+2. **Subscriptions first.** Claude, ChatGPT and Gemini are on subscriptions,
+   so cost means *quota used against plan limits*, plus an "API-equivalent"
+   estimate. No design that breaks subscription logins (e.g. an API proxy).
+3. **The handoff contract is the core primitive.** Every transfer of work, from
+   agent to agent, step to step, or person to person, uses the same structured
+   handoff. Use cases 1, 2 and 3 are all built on it.
+4. **Rules are enforced by gating resources, not by asking agents.** Agents
+   can ignore instructions. The platform's power comes from what it controls:
+   task assignment, write access to shared memory and repos, credentials, and
+   merge or release rights.
+5. **Memory is markdown in git.** Humans and agents read and edit the same
+   files. Agents write through CENTRAL's tools; humans browse and fix in
+   SilverBullet; git gives history and review.
+6. **Everything is an event.** Tasks, handoffs, chain steps, rule checks and
+   usage reports are events on Kafka. State views (inbox, costs, evals) are
+   consumers of that log.
+7. **Hub and spoke, multi-user from day one.** A central server holds shared
+   memory, rules and coordinating agents. A thin local runner on each person's
+   machine connects their agents.
+8. **Open source, local first.** Every building block is open source. The whole
+   stack runs locally with `docker compose`; production runs on GCP.
+9. **Humans in the loop by default.** Chains pause for approval before steps
+   that write code or spend significant quota, until trust is earned.
+
+## 2. Key use cases
+
+### UC1: Never re-explain anything
+Start a task in Claude, hand it to Codex or Gemini mid-way, and it picks up
+with full context: goal, decisions and why, constraints, what was tried, and
+artifacts. Today every switch costs ten minutes of re-briefing.
+
+### UC2: Chains of agents
+Define a recipe such as *Gemini researches → Claude designs → Codex builds →
+Claude reviews*. CENTRAL launches each step headlessly (`claude -p`,
+`codex exec`, `gemini -p`) on the local runner, passes the handoff along, and
+pauses at checkpoints.
+- Start with **fixed recipes**. A coordinating LLM (DeepSeek or Mistral) that
+  picks the next hop comes later, trained on the log of which chains worked.
+
+### UC3: Agents from several people, working under shared rules
+Several people bring their own agents to a shared project. A central agent
+splits the work, prevents two agents editing the same thing, enforces the
+group's rules (budgets, no production access, review before merge), and
+keeps an audit trail.
+
+### Supporting capabilities (not headline use cases)
+- **Quota-aware routing advice:** which agent to use given task type, track
+  record and remaining quota.
+- **One inbox:** what every agent did, is blocked on, needs approval for, and
+  used.
+- **Delegation evals:** did the task succeed, how much rework, per agent per
+  task type. Feeds routing.
+
+## 3. Architecture
+
+```
+  Person's machine (local runner)                Central server (GCP later)
+ ┌──────────────────────────────┐             ┌─────────────────────────────┐
+ │ Claude Code  Codex  Gemini   │──MCP──────▶ │ CENTRAL API + MCP server    │
+ │      │         │       │     │             │   handoffs, chains, tasks   │
+ │      └──OTel───┴───────┘     │──OTLP─────▶ │ OTel Collector              │
+ │ runner: launches headless    │◀─tasks───── │ Policy (OPA, later)         │
+ │ CLIs for chain steps         │             │ Postgres + pgvector         │
+ └──────────────────────────────┘             │ Kafka (event log)           │
+                                              │ Memory: markdown in git     │
+              Human ──browser──▶ SilverBullet │   ◀── SilverBullet UI       │
+                                              └─────────────────────────────┘
+```
+
+| Block | Choice | Role |
+|---|---|---|
+| API + MCP server | Python, FastAPI, `mcp` SDK, `uv` | Tools for agents (`remember`, `recall`, `handoff`, `claim_task`…), API for chains and inbox |
+| State | Postgres + pgvector | Tasks, chains, agents, people, search index over memory |
+| Event log | Apache Kafka (KRaft, single node locally) | Every event; drives chains, audit, views |
+| Usage | OpenTelemetry Collector | Receives OTel from the three CLIs, publishes to Kafka |
+| Memory | Markdown files in git (`memory/`) | Source of truth for shared memory |
+| Human UI for memory | SilverBullet | Browse, edit, query memory. Personal window, not the rules engine |
+| Rules | Open Policy Agent | Deferred: rules live in code until UC3 is real |
+| Local runner | Small Python daemon | Launches headless CLIs, connects them to the server |
+| Router LLM | DeepSeek or Mistral API | Deferred. Note: whatever it sees leaves the machine |
+
+### Kafka topics (first cut)
+- `tasks` — created, claimed, completed, failed
+- `handoffs` — handoff contract published
+- `chains` — step started, step finished, checkpoint reached, approved
+- `memory` — page written or changed
+- `usage` — per-session token and quota data from OTel
+- `policy` — rule checks and their decisions
+
+### GCP mapping
+Cloud Run (API, policy), Cloud SQL (Postgres), Google Managed Service for
+Apache Kafka, Cloud Run or a small VM for SilverBullet (lesson from Ming docs:
+SilverBullet on GCP was easy; watch git sync and don't run git as root).
+
+## 4. The handoff contract (draft)
+
+```yaml
+id: hof_...
+from: {person: antoine, agent: claude-code, session: ...}
+to:   {agent: codex | any, person: optional}
+goal: one sentence
+done_means: testable completion criteria
+context:
+  decisions: [{what, why}]
+  constraints: []
+  tried: [{what, result}]
+artifacts: [paths, branches, PRs, memory pages]
+open_questions: []
+checkpoint: auto | approve
+```
+
+## 5. Open questions
+- Python vs TypeScript for the server (Python assumed, matching Ming).
+- How memory is organised: per person, per project, shared; and who may write
+  where.
+- Which quota numbers each CLI actually exposes, and how to estimate the rest.
+- Auth for multiple people (when UC3 starts).
+- When to bring in OPA and the router LLM.
+
+## 6. Plan
+1. Principles and scope — this document. ← *now*
+2. Memory model: what is stored, who writes, conflicts, staleness.
+3. Delegation, chains and cost tracking: handoff contract, recipes, numbers.
+4. Thin first version: MCP server + shared instructions, wired into one agent.
