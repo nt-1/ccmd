@@ -1,0 +1,30 @@
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request:
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env: {POSTGRES_USER: ccmd, POSTGRES_PASSWORD: ccmd, POSTGRES_DB: ccmd}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ccmd" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+        working-directory: server
+      - run: uv run pytest -q
+        working-directory: server
+
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: cli/go.mod}
+      - run: test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+        working-directory: cli

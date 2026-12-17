@@ -1,0 +1,223 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRefs(t *testing.T) {
+	work := t.TempDir()
+	sub := filepath.Join(work, "ccmd")
+	os.MkdirAll(filepath.Join(sub, "docs"), 0o755)
+	os.WriteFile(filepath.Join(sub, "docs", "design.md"), []byte("x"), 0o644)
+	c := &Config{Roots: map[string]string{"work": work, "ccmd": sub}}
+
+	cases := map[string]string{
+		filepath.Join(sub, "docs", "design.md"): "ccmd:/docs/design.md", // most specific root
+		"docs/design.md":                        "ccmd:/docs/design.md", // relative to cwd
+		filepath.Join(work, "other.txt"):        "work:/other.txt",
+		"/elsewhere/file.go":                    "/elsewhere/file.go",
+		"https://github.com/nt-1/ccmd/pull/1":   "https://github.com/nt-1/ccmd/pull/1",
+		"branch claude/v1":                      "branch claude/v1",
+		"work:/already/ref.md":                  "work:/already/ref.md",
+	}
+	for in, want := range cases {
+		if got := c.toRef(in, sub); got != want {
+			t.Errorf("toRef(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := c.fromRef("work:/a/b.md"); got != filepath.Join(work, "a", "b.md") {
+		t.Errorf("fromRef = %q", got)
+	}
+	for _, keep := range []string{"other:/x", "https://x.y/z", "plain"} {
+		if got := c.fromRef(keep); got != keep {
+			t.Errorf("fromRef(%q) = %q", keep, got)
+		}
+	}
+}
+
+func TestBlocks(t *testing.T) {
+	doc := "# Mine\n\nkeep me\n"
+	once := upsertBlock(doc, mdBegin, mdEnd, "hello")
+	twice := upsertBlock(once, mdBegin, mdEnd, "hello")
+	if once != twice {
+		t.Fatalf("upsert not idempotent:\n%q\n%q", once, twice)
+	}
+	if !strings.Contains(once, "keep me") || !strings.Contains(once, "hello") {
+		t.Fatal(once)
+	}
+	if got := removeBlock(once, mdBegin, mdEnd); got != doc {
+		t.Fatalf("remove did not restore:\n%q\n%q", got, doc)
+	}
+	if got := removeBlock(upsertBlock("", mdBegin, mdEnd, "x"), mdBegin, mdEnd); got != "" {
+		t.Fatalf("got %q", got)
+	}
+	updated := upsertBlock(once, mdBegin, mdEnd, "bye")
+	if strings.Contains(updated, "hello") || !strings.Contains(updated, "bye") {
+		t.Fatal(updated)
+	}
+}
+
+func TestConnectDisconnect(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir()) // no claude/codex binaries
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+	settings := `{"model": "opus", "env": {"FOO": "bar"}}`
+	os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(settings), 0o644)
+	codexCfg := "model = \"gpt-5.5\"\n\n[profiles.fast]\nmodel = \"mini\"\n"
+	os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte(codexCfg), 0o644)
+
+	var out bytes.Buffer
+	if err := run([]string{"connect"}, &out); err != nil {
+		t.Fatal(err, out.String())
+	}
+	if err := run([]string{"connect"}, &out); err != nil { // idempotent
+		t.Fatal(err)
+	}
+	toml, _ := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if strings.Count(string(toml), "[mcp_servers.ccmd]") != 1 || !strings.Contains(string(toml), "[otel.exporter.otlp-http]") {
+		t.Fatalf("codex config:\n%s", toml)
+	}
+	var s map[string]any
+	data, _ := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	json.Unmarshal(data, &s)
+	env := s["env"].(map[string]any)
+	if env["FOO"] != "bar" || env["CLAUDE_CODE_ENABLE_TELEMETRY"] != "1" || s["model"] != "opus" {
+		t.Fatalf("claude settings: %s", data)
+	}
+	for _, f := range []string{".claude/CLAUDE.md", ".codex/AGENTS.md"} {
+		d, _ := os.ReadFile(filepath.Join(home, f))
+		if strings.Count(string(d), mdBegin) != 1 {
+			t.Fatalf("%s:\n%s", f, d)
+		}
+	}
+
+	if err := run([]string{"disconnect"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	toml, _ = os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if string(toml) != codexCfg {
+		t.Fatalf("codex config not restored:\n%q", toml)
+	}
+	data, _ = os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	json.Unmarshal(data, &s)
+	if len(s["env"].(map[string]any)) != 1 {
+		t.Fatalf("claude settings not restored: %s", data)
+	}
+}
+
+// fakeAPI records requests and answers like the CCMD API.
+func fakeAPI(t *testing.T) (*httptest.Server, *[]string) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen = append(seen, r.Method+" "+r.URL.Path+" "+string(body))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/handoffs":
+			var h map[string]any
+			json.Unmarshal(body, &h)
+			h["id"], h["status"] = "hof_test", "open"
+			json.NewEncoder(w).Encode(h)
+		case r.Method == "GET" && r.URL.Path == "/v1/handoffs":
+			io.WriteString(w, `[{"id":"hof_test","status":"open","from":{"agent":"claude-code"},"to":{"agent":"codex"},"project":"p","goal":"g"}]`)
+		case r.URL.Path == "/v1/handoffs/hof_test/pickup":
+			io.WriteString(w, `{"id":"hof_test","status":"picked_up","from":{"agent":"claude-code","person":"alice"},"to":{"agent":"codex"},"project":"p","goal":"Ship v1","done_means":"tests pass","context":{"decisions":[{"what":"Go CLI","why":"startup"}],"constraints":[],"tried":[]},"artifacts":["work:/ccmd/README.md"],"open_questions":[]}`)
+		case r.URL.Path == "/v1/memory" && r.Method == "GET":
+			io.WriteString(w, `[{"id":"mem_1","scope":"project","scope_name":"p","kind":"decision","text":"Postgres is the SSOT","refs":[]}]`)
+		default:
+			w.WriteHeader(404)
+			io.WriteString(w, `{"detail":"nope"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &seen
+}
+
+func TestHandoffAndPickupCLI(t *testing.T) {
+	srv, seen := fakeAPI(t)
+	t.Setenv("CCMD_HOME", t.TempDir())
+	t.Setenv("CCMD_URL", srv.URL)
+	t.Setenv("CCMD_PROJECT", "p")
+	t.Setenv("CCMD_PERSON", "alice")
+	t.Setenv("CCMD_AGENT", "claude-code")
+
+	var out bytes.Buffer
+	err := run([]string{"handoff", "--to", "codex", "--goal", "Ship v1", "--done", "tests pass",
+		"--decision", "Go CLI | startup time", "--tried", "cobra | too heavy", "--artifact", "branch claude/v1"}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "hof_test") {
+		t.Fatal(out.String())
+	}
+	var sent map[string]any
+	json.Unmarshal([]byte(strings.SplitN((*seen)[0], " ", 3)[2]), &sent)
+	ctx := sent["context"].(map[string]any)
+	if sent["project"] != "p" || sent["from"].(map[string]any)["agent"] != "claude-code" ||
+		ctx["decisions"].([]any)[0].(map[string]any)["why"] != "startup time" {
+		t.Fatalf("sent %v", sent)
+	}
+
+	t.Setenv("CCMD_AGENT", "codex")
+	out.Reset()
+	if err := run([]string{"pickup"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	b := out.String()
+	for _, want := range []string{"## Goal\nShip v1", "Go CLI. Why: startup", "Postgres is the SSOT", "You (codex) have picked this up"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("briefing lacks %q:\n%s", want, b)
+		}
+	}
+}
+
+func TestMCP(t *testing.T) {
+	srv, _ := fakeAPI(t)
+	t.Setenv("CCMD_HOME", t.TempDir())
+	t.Setenv("CCMD_URL", srv.URL)
+	t.Setenv("CCMD_PROJECT", "p")
+	t.Setenv("CCMD_AGENT", "codex")
+	app, err := newApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"pickup","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nope","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"bogus"}`,
+	}, "\n")
+	var out bytes.Buffer
+	if err := serveMCP(app, strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 5 { // the notification gets no reply
+		t.Fatalf("got %d replies:\n%s", len(lines), out.String())
+	}
+	var list struct {
+		Result struct{ Tools []mcpTool } `json:"result"`
+	}
+	json.Unmarshal([]byte(lines[1]), &list)
+	if len(list.Result.Tools) != 6 {
+		t.Fatalf("tools: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], "Ship v1") || strings.Contains(lines[2], "isError") {
+		t.Fatalf("pickup: %s", lines[2])
+	}
+	if !strings.Contains(lines[3], `"isError":true`) || !strings.Contains(lines[4], "-32601") {
+		t.Fatalf("errors: %s / %s", lines[3], lines[4])
+	}
+}
