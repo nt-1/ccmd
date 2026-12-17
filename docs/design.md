@@ -102,6 +102,21 @@ keeps an audit trail.
 | Coordinator agent | Hermes Agent (Nous Research, open source), used as a Python library | Step 3. Routing, chains, scheduled jobs, phone access via messaging. Uses a CENTRAL memory provider plugin |
 | Coordinator model | DeepSeek or Mistral, via the coordinator | Deferred. Note: whatever it sees leaves the machine |
 
+### Reaching browser-based agents
+Browser agents (Gemini web "custom apps", ChatGPT and claude.ai custom
+connectors) call an MCP server **from the provider's cloud**, so they cannot
+reach `localhost`. CENTRAL therefore exposes MCP over HTTP at a public,
+authenticated URL:
+- **Development:** a tunnel (Cloudflare Tunnel or Tailscale Funnel) in front
+  of the local server.
+- **Production:** the same endpoint on Cloud Run.
+- **Auth from day one:** OAuth, with dynamic client registration (Gemini
+  supports it). A public endpoint without auth would expose all memory.
+- Local CLIs (Claude Code, Codex, Gemini CLI) can use the same endpoint or a
+  local one.
+- Note (Dec 2026): Gemini web custom apps are US-only, personal accounts,
+  English. From the UK, Gemini CLI is the Gemini route for now.
+
 ### Kafka topics (first cut)
 - `tasks` — created, claimed, completed, failed
 - `handoffs` — handoff contract published
@@ -173,5 +188,7 @@ checkpoint: auto | approve
    Includes the coordinator design: Hermes as a library, its CENTRAL memory
    provider, and which jobs it owns.
 4. Thin first version: MCP server + shared instructions, wired into one agent.
+   MCP over HTTP with OAuth from the start; tested through a tunnel, then
+   deployed to Cloud Run so browser agents can connect.
 5. Coordinator v1: Hermes connected over MCP with the CENTRAL memory
    provider, running fixed chain recipes and one scheduled job.
