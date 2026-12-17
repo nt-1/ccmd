@@ -1,4 +1,4 @@
-# CENTRAL
+# CCMD (Central Command)
 
 A control plane for my AI agents (Claude Code, Codex CLI, Gemini CLI): shared
 memory, handoffs and chains between agents, usage tracking against
@@ -19,10 +19,10 @@ docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server loca
 
 | Service | URL |
 |---|---|
-| Postgres + pgvector | `postgresql://central:central@localhost:5432/central` |
+| Postgres + pgvector | `postgresql://ccmd:ccmd@localhost:5432/ccmd` |
 | Kafka | `localhost:9092` |
 | OTel Collector | gRPC `localhost:4317`, HTTP `localhost:4318` |
-| SilverBullet (memory UI) | http://localhost:3000 (login `central` / `central`) |
+| SilverBullet (memory UI) | http://localhost:3000 (login `ccmd` / `ccmd`) |
 
 To send agent usage to the collector, see [docs/agent-telemetry.md](docs/agent-telemetry.md).
 

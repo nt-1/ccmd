@@ -1,4 +1,4 @@
-# Sending agent usage to CENTRAL
+# Sending agent usage to CCMD
 
 **Unverified starting points.** Settings names change between CLI releases;
 check each tool's current docs before relying on these.

@@ -3,7 +3,7 @@
 Instructions for any agent (Claude Code, Codex, Gemini, …) working in this repo.
 
 ## Project
-CENTRAL is a control plane for AI agents. Read `docs/design.md` before
+CCMD is a control plane for AI agents. Read `docs/design.md` before
 changing anything; it holds the principles and decisions. The project is in
 **design phase**: do not add application code unless asked.
 

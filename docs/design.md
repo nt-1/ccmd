@@ -1,12 +1,12 @@
 ---
-title: CENTRAL design
+title: CCMD design
 status: draft
 updated: 2026-12-17
 ---
 
-# CENTRAL: design
+# CCMD: design
 
-CENTRAL is a control plane for a person's (and later a group's) AI agents:
+CCMD is a control plane for a person's (and later a group's) AI agents:
 Claude Code, Codex CLI and Gemini CLI to start. It gives them shared memory,
 moves work between them, runs chains of agents, tracks what they use, and
 enforces group rules.
@@ -17,7 +17,7 @@ far. Anything marked **Open** is still to be decided.
 ## 1. Principles
 
 1. **Control plane, not runtime.** The agents run their own loops, under their
-   own subscriptions. CENTRAL offers tools, launches agents, observes and
+   own subscriptions. CCMD offers tools, launches agents, observes and
    advises. It does not proxy or meter LLM calls. (Lesson from Ming: there the
    platform owned the loop; here it does not.)
 2. **Subscriptions first.** Claude, ChatGPT and Gemini are on subscriptions,
@@ -31,7 +31,7 @@ far. Anything marked **Open** is still to be decided.
    task assignment, write access to shared memory and repos, credentials, and
    merge or release rights.
 5. **Memory is markdown in git.** Humans and agents read and edit the same
-   files. Agents write through CENTRAL's tools; humans browse and fix in
+   files. Agents write through CCMD's tools; humans browse and fix in
    SilverBullet; git gives history and review.
 6. **Everything is an event.** Tasks, handoffs, chain steps, rule checks and
    usage reports are events on Kafka. State views (inbox, costs, evals) are
@@ -42,7 +42,7 @@ far. Anything marked **Open** is still to be decided.
 8. **Open source, local first.** Every building block is open source. The whole
    stack runs locally with `docker compose`; production runs on GCP.
 9. **API first; the CLI and MCP are thin clients.** All logic lives in the
-   CENTRAL API. The `ccmd` CLI ("Central Command", written in Go) is the
+   CCMD API. The `ccmd` CLI ("Central Command", written in Go) is the
    main client for humans and local agents; the MCP server serves browser
    agents and MCP-native tools. The API's address is a setting (`ccmd use
    local|cloud|team`), so local-first evolves into server and collaboration
@@ -59,7 +59,7 @@ artifacts. Today every switch costs ten minutes of re-briefing.
 
 ### UC2: Chains of agents
 Define a recipe such as *Gemini researches → Claude designs → Codex builds →
-Claude reviews*. CENTRAL launches each step headlessly (`claude -p`,
+Claude reviews*. CCMD launches each step headlessly (`claude -p`,
 `codex exec`, `gemini -p`) on the local runner, passes the handoff along, and
 pauses at checkpoints.
 - Start with **fixed recipes**. A coordinating LLM (DeepSeek or Mistral) that
@@ -84,7 +84,7 @@ keeps an audit trail.
 ```
   Person's machine (local runner)                Central server (GCP later)
  ┌──────────────────────────────┐             ┌─────────────────────────────┐
- │ Claude Code  Codex  Gemini   │──MCP──────▶ │ CENTRAL API + MCP server    │
+ │ Claude Code  Codex  Gemini   │──MCP──────▶ │ CCMD API + MCP server    │
  │      │         │       │     │             │   handoffs, chains, tasks   │
  │      └──OTel───┴───────┘     │──OTLP─────▶ │ OTel Collector              │
  │ runner: launches headless    │◀─tasks───── │ Policy (OPA, later)         │
@@ -106,13 +106,13 @@ keeps an audit trail.
 | Rules | Open Policy Agent | Deferred: rules live in code until UC3 is real |
 | CLI | `ccmd`, in Go | `recall`, `remember`, `handoff`, `chain run`, `use <endpoint>`… Startup time matters: Python ~100-300 ms, Go ~10 ms per call |
 | Local runner | `ccmd runner` (same binary) | Launches headless CLIs, connects them to the server |
-| Coordinator agent | Hermes Agent (Nous Research, open source), used as a Python library | Step 3. Routing, chains, scheduled jobs, phone access via messaging. Uses a CENTRAL memory provider plugin |
+| Coordinator agent | Hermes Agent (Nous Research, open source), used as a Python library | Step 3. Routing, chains, scheduled jobs, phone access via messaging. Uses a CCMD memory provider plugin |
 | Coordinator model | DeepSeek or Mistral, via the coordinator | Deferred. Note: whatever it sees leaves the machine |
 
 ### Reaching browser-based agents
 Browser agents (Gemini web "custom apps", ChatGPT and claude.ai custom
 connectors) call an MCP server **from the provider's cloud**, so they cannot
-reach `localhost`. CENTRAL therefore exposes MCP over HTTP at a public,
+reach `localhost`. CCMD therefore exposes MCP over HTTP at a public,
 authenticated URL:
 - **Development:** a tunnel (Cloudflare Tunnel or Tailscale Funnel) in front
   of the local server.
@@ -139,7 +139,7 @@ Integration must take one command.
 ### Local files as memory: named roots
 When local, existing files and folders are memory **in place**, not copied.
 - **Named roots:** `ccmd root add ~/Documents/Work --as work`. Memory stores
-  portable references like `work:/central/docs/design.md`; each machine
+  portable references like `work:/ccmd/docs/design.md`; each machine
   translates them to its own full path. Raw absolute paths are machine
   specific and break on a server or a colleague's laptop.
 - **Full paths for agents:** ccmd always hands agents absolute, resolved
@@ -169,15 +169,15 @@ skills, a scheduler, subagents, MCP client support and messaging gateways.
 Its memory, model, context engine and execution environment are all plugins,
 and it can be embedded as a Python library.
 
-How it fits CENTRAL:
-- **Just another agent.** It connects to CENTRAL over MCP like Claude, Codex
-  and Gemini. CENTRAL stays the source of truth; Hermes is not the platform.
-- **CENTRAL memory provider plugin.** Hermes reads and writes CENTRAL's shared
+How it fits CCMD:
+- **Just another agent.** It connects to CCMD over MCP like Claude, Codex
+  and Gemini. CCMD stays the source of truth; Hermes is not the platform.
+- **CCMD memory provider plugin.** Hermes reads and writes CCMD's shared
   memory instead of keeping its own, so there is no second memory silo.
 - **Jobs it takes on:** choosing the next hop in chains (after fixed recipes
   prove out), scheduled jobs (memory tidy-up, delegation evals, morning
   summary), and a front door from the phone (Telegram, Slack…).
-- **Launching agents** goes through CENTRAL's local runner. Hermes can hand
+- **Launching agents** goes through CCMD's local runner. Hermes can hand
   turns to Codex natively; Claude Code and Gemini support is unconfirmed.
 - **Exit plan.** If Hermes fights the design, replace it with a small
   coordinator on Pydantic AI, smolagents or LangGraph. Cheap, because all
@@ -218,12 +218,12 @@ checkpoint: auto | approve
 1. Principles and scope — this document. ← *now*
 2. Memory model: what is stored, who writes, conflicts, staleness.
 3. Delegation, chains and cost tracking: handoff contract, recipes, numbers.
-   Includes the coordinator design: Hermes as a library, its CENTRAL memory
+   Includes the coordinator design: Hermes as a library, its CCMD memory
    provider, and which jobs it owns.
 4. Thin first version: MCP server + shared instructions, wired into one agent.
    API plus the `ccmd` CLI (`connect`, `root`, `recall`, `remember`,
    `handoff`, `mcp`), documented in AGENTS.md. MCP over HTTP with
    OAuth from the start; tested through a tunnel, then
    deployed to Cloud Run so browser agents can connect.
-5. Coordinator v1: Hermes connected over MCP with the CENTRAL memory
+5. Coordinator v1: Hermes connected over MCP with the CCMD memory
    provider, running fixed chain recipes and one scheduled job.

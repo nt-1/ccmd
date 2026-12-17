@@ -1,20 +1,20 @@
-# CENTRAL local stack. Start with `docker compose up -d`.
+# CCMD local stack. Start with `docker compose up -d`.
 # Ports: Postgres 5432, Kafka 9092, OTLP gRPC 4317 / HTTP 4318, SilverBullet 3000.
-name: central
+name: ccmd
 
 services:
   postgres:
     image: pgvector/pgvector:pg17
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-central}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-central}
-      POSTGRES_DB: ${POSTGRES_DB:-central}
+      POSTGRES_USER: ${POSTGRES_USER:-ccmd}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ccmd}
+      POSTGRES_DB: ${POSTGRES_DB:-ccmd}
     ports: ["5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./ops/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-central}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ccmd}"]
       interval: 5s
       retries: 10
 
@@ -67,7 +67,7 @@ services:
     image: ghcr.io/silverbulletmd/silverbullet:latest
     ports: ["3000:3000"]
     environment:
-      SB_USER: ${SB_USER:-central:central}
+      SB_USER: ${SB_USER:-ccmd:ccmd}
     volumes:
       - ./memory:/space
 
