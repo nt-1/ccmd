@@ -10,8 +10,9 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
 
-from . import __version__, handoffs, memory, usage
+from . import __version__, handoffs, memory, oauth, remote_mcp, usage
 from .config import Settings
 from .db import apply_schema, make_pool
 from .mirror import Mirror
@@ -20,6 +21,8 @@ from .outbox import relay_forever
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
+    settings.check()
+    mcp_manager: list = []  # filled below; the lifespan runs it
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -33,7 +36,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.kafka_bootstrap else None
         )
         try:
-            yield
+            async with mcp_manager[0].run():
+                yield
         finally:
             if relay:
                 relay.cancel()
@@ -42,15 +46,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await pool.close()
 
     app = FastAPI(title="CCMD API", version=__version__, lifespan=lifespan)
+    app.state.settings = settings
+    # Seams for tests: the two calls that leave the machine.
+    app.state.fetch_client_metadata = oauth.fetch_client_metadata
+    app.state.exchange_google_code = oauth.exchange_google_code
 
     @app.middleware("http")
     async def auth(request: Request, call_next):
-        # Optional bearer token. Local use can run without one; anything
-        # reachable from outside the machine must set CCMD_API_TOKEN.
-        if settings.api_token and request.url.path != "/healthz":
-            sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            if not hmac.compare_digest(sent, settings.api_token):
+        path = request.url.path
+        sent = request.headers.get("authorization", "")
+        sent = sent[7:].strip() if sent[:7].lower() == "bearer " else ""
+        static_ok = bool(settings.api_token) and hmac.compare_digest(sent, settings.api_token)
+        if not settings.public:
+            # Local: optional static token, OAuth routes off.
+            if path.startswith(("/oauth/", "/.well-known/")):
+                return JSONResponse({"detail": "not found"}, status_code=404)
+            if settings.api_token and path != "/healthz" and not static_ok:
                 return JSONResponse({"detail": "missing or bad bearer token"}, status_code=401)
+            return await call_next(request)
+        # Public (reachable from the internet): sign-in pages are open, /mcp
+        # takes OAuth tokens, everything else needs the static token.
+        if path == "/healthz" or path.startswith(("/oauth/", "/.well-known/")):
+            return await call_next(request)
+        if path == "/mcp":
+            ident = await oauth.verify_access_token(request, sent) if sent else None
+            if ident:
+                token = remote_mcp.caller.set((ident.agent, ident.email))
+                try:
+                    return await call_next(request)
+                finally:
+                    remote_mcp.caller.reset(token)
+            if not static_ok:
+                return oauth.unauthorized(settings, invalid=bool(sent))
+            return await call_next(request)
+        if not static_ok:
+            return JSONResponse({"detail": "missing or bad bearer token"}, status_code=401)
         return await call_next(request)
 
     @app.get("/healthz")
@@ -60,6 +90,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(handoffs.router)
     app.include_router(memory.router)
     app.include_router(usage.router)
+    app.include_router(oauth.router)
+    _, manager = remote_mcp.build(app, settings)
+    mcp_manager.append(manager)
+    app.router.routes.append(
+        Route("/mcp", remote_mcp.MCPEndpoint(manager), methods=["GET", "POST", "DELETE"]))
     return app
 
 
