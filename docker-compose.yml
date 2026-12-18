@@ -1,5 +1,6 @@
 # CCMD local stack. Start with `docker compose up -d`.
-# Ports: Postgres 5432, Kafka 9092, OTLP gRPC 4317 / HTTP 4318, SilverBullet 3000.
+# Ports: CCMD API 8787, Postgres 5432, Kafka 9092, OTLP gRPC 4317 / HTTP 4318,
+# SilverBullet 3000.
 name: ccmd
 
 services:
@@ -54,14 +55,39 @@ services:
         done
     restart: "no"
 
+  # The CCMD API: handoffs, shared memory, usage. Postgres is its source of
+  # truth; it mirrors memory to markdown in CCMD_MEMORY_DIR and relays events
+  # to Kafka through an outbox, so Kafka being down never blocks an agent.
+  # Bound to localhost only: there is no auth unless CCMD_API_TOKEN is set.
+  api:
+    build: ./server
+    ports: ["127.0.0.1:8787:8787"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ccmd}:${POSTGRES_PASSWORD:-ccmd}@postgres:5432/${POSTGRES_DB:-ccmd}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      CCMD_MEMORY_DIR: /memory
+      CCMD_API_TOKEN: ${CCMD_API_TOKEN:-}
+    volumes:
+      - ${CCMD_MEMORY_DIR:-${HOME}/.ccmd/memory}:/memory
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/healthz')"]
+      interval: 10s
+      retries: 10
+    restart: unless-stopped
+
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.130.0
     command: ["--config=/etc/otelcol/config.yaml"]
     ports: ["4317:4317", "4318:4318"]
     volumes:
       - ./ops/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    environment:
+      CCMD_API_OTLP_ENDPOINT: http://api:8787/otlp
     depends_on:
       kafka-init: {condition: service_completed_successfully}
+      api: {condition: service_started}
 
   silverbullet:
     image: ghcr.io/silverbulletmd/silverbullet:latest

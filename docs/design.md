@@ -1,6 +1,6 @@
 ---
 title: CCMD design
-status: draft
+status: v1 built (plan step 4)
 updated: 2026-12-17
 ---
 
@@ -189,10 +189,11 @@ How it fits CCMD:
   coordinator on Pydantic AI, smolagents or LangGraph. Cheap, because all
   integration goes through MCP and the handoff contract.
 
-## 4. The handoff contract (draft)
+## 4. The handoff contract (v1)
 
 ```yaml
 id: hof_...
+project: ccmd            # git repository name by default
 from: {person: alice, agent: claude-code, session: ...}
 to:   {agent: codex | any, person: optional}
 goal: one sentence
@@ -201,9 +202,11 @@ context:
   decisions: [{what, why}]
   constraints: []
   tried: [{what, result}]
+  notes: free text
 artifacts: [paths, branches, PRs, memory pages]
 open_questions: []
 checkpoint: auto | approve
+status: open | picked_up | cancelled
 ```
 
 ## 5. Memory model (v1)
@@ -217,7 +220,43 @@ Each memory item has:
 Anyone can write to their own scope. Shared scope stays open until there are
 other users.
 
-## 6. Open questions
+## 6. v1 implementation decisions
+Made while building plan step 4. Change them here first.
+- **Layout:** `server/` (FastAPI, psycopg 3, no ORM; schema is one idempotent
+  SQL file applied at start) and `cli/` (Go, standard library only).
+- **One binary, one code path:** the CLI commands and the MCP tools
+  (`ccmd mcp`, stdio JSON-RPC) call the same functions, so they cannot drift.
+  MCP matters for Codex: its sandbox blocks network for shell commands by
+  default, but MCP servers run outside it.
+- **Handoffs:** `checkpoint: approve` blocks pickup until `ccmd approve`.
+  Pickup is atomic (row lock), so two agents cannot claim the same handoff.
+  `ccmd pickup` with no id takes the newest open handoff addressed to this
+  agent (or `any`) in the current project (git repo name).
+- **Which agent am I:** `CCMD_AGENT`, set by `ccmd connect` in each MCP
+  server's config; otherwise detected from `CLAUDECODE=1` or `CODEX_*`.
+- **Memory search:** Postgres full-text search plus substring fallback.
+  pgvector waits until full-text proves too weak.
+- **Markdown mirror is one way for now** (Postgres → `~/.ccmd/memory`).
+  Reading human edits back is a later step.
+- **Usage:** the collector forwards OTLP logs to the API as JSON
+  (`/otlp/v1/logs`); the API keeps one row per model request from
+  `claude_code.api_request`, `codex.sse_event` and
+  `gemini_cli.api_response`. Logs, not metrics, because per-request events
+  avoid metric temporality issues. Cost shown is the CLI's API-equivalent
+  estimate (Claude only), not what a subscription costs.
+- **Outbox relay** runs inside the API and publishes to Kafka when
+  `KAFKA_BOOTSTRAP_SERVERS` is set; while Kafka is down, rows wait.
+- **Auth:** optional bearer token (`CCMD_API_TOKEN`); the compose API binds
+  to localhost only. OAuth arrives with step 4b.
+- **Named roots** live in `~/.ccmd/config.json`. The CLI converts paths to
+  `root:/rel` before sending and back to absolute paths on pickup, so the
+  server never needs machine-specific paths.
+- **`ccmd connect`** writes only between `ccmd:begin`/`ccmd:end` markers
+  (instructions files, Codex `config.toml`) or adds only its own env keys
+  (Claude `settings.json`), so `ccmd disconnect` reverts cleanly. Gemini is
+  not wired yet.
+
+## 7. Open questions
 - Python vs TypeScript for the server (Python assumed).
 - Which quota numbers each CLI actually exposes, and how to estimate the rest.
 - Auth for multiple people (when UC3 starts).
@@ -225,7 +264,7 @@ other users.
 - Hermes: confirm license and that a custom memory provider can cover all of
   its memory (not just part of it); check Claude Code and Gemini support.
 
-## 7. Plan
+## 8. Plan
 1. Principles and scope — this document. ✓
 2. Memory model — v1 shape in section 5. ✓ (refine as we build)
 3. Delegation, chains and cost tracking: handoff contract, recipes, numbers.
@@ -238,6 +277,8 @@ other users.
    multiple users, browser connector.
    Builds the API plus the `ccmd` CLI (`connect`, `root`, `recall`,
    `remember`, `handoff`, `pickup`, `usage`, `mcp`), documented in AGENTS.md.
+   ✓ Built; see section 6. Next: use it for real between Claude Code and
+   Codex and fix what hurts.
 4b. Public MCP over HTTP with OAuth, tested through a tunnel, then deployed
    to Cloud Run so browser agents and Claude projects can connect.
 5. Coordinator v1: Hermes connected over MCP with the CCMD memory

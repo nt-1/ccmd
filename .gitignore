@@ -8,3 +8,6 @@ __pycache__/
 # SilverBullet internal state
 examples/memory/_plug/
 examples/memory/.silverbullet*
+# Go build output
+/cli/ccmd
+/bin/
