@@ -61,6 +61,17 @@ func cmdConnect(args []string, out io.Writer, connect bool) error {
 	if len(pos) > 0 {
 		target = pos[0]
 	}
+	if target == "desktop" {
+		target = "claude-desktop"
+	}
+	targets := []string{"claude", "claude-desktop", "codex"}
+	known := target == "all"
+	for _, t := range targets {
+		known = known || t == target
+	}
+	if !known {
+		return fmt.Errorf("unknown agent %q: claude, claude-desktop, codex or all (Gemini comes later)", target)
+	}
 	home, _ := os.UserHomeDir()
 	exe, err := os.Executable()
 	if err != nil {
@@ -71,8 +82,11 @@ func cmdConnect(args []string, out io.Writer, connect bool) error {
 	}
 	c := &connector{dryRun: *dry, out: out, home: home, exe: exe}
 	var errs []error
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range targets {
 		if target != "all" && target != t {
+			continue
+		}
+		if t == "claude-desktop" && target == "all" && !claudeDesktopInstalled(home) {
 			continue
 		}
 		var err error
@@ -81,6 +95,8 @@ func cmdConnect(args []string, out io.Writer, connect bool) error {
 			err = c.connectClaude()
 		case t == "claude":
 			err = c.disconnectClaude()
+		case t == "claude-desktop":
+			err = c.claudeDesktop(connect)
 		case t == "codex" && connect:
 			err = c.connectCodex()
 		default:
@@ -89,9 +105,6 @@ func cmdConnect(args []string, out io.Writer, connect bool) error {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", t, err))
 		}
-	}
-	if target != "all" && target != "claude" && target != "codex" {
-		return fmt.Errorf("unknown agent %q (claude, codex or all; Gemini comes later)", target)
 	}
 	if connect && len(errs) == 0 {
 		fmt.Fprintln(out, "\nDone. Restart running agents so they load CCMD. Check with: ccmd doctor")
@@ -282,7 +295,78 @@ func (c *connector) claudeSettings(on bool) error {
 	return c.writeFile(path, string(data)+"\n")
 }
 
-// --- Codex CLI ---
+// --- Claude Desktop ---
+//
+// Claude Desktop launches local MCP servers listed in
+// claude_desktop_config.json. It has no global instructions file and no
+// OpenTelemetry, so CCMD gives it the tools (with their own instructions)
+// but cannot count its usage.
+
+func claudeDesktopConfig(home string) string {
+	dir, err := os.UserConfigDir() // ~/Library/Application Support on macOS
+	if err != nil {
+		dir = filepath.Join(home, "Library", "Application Support")
+	}
+	return filepath.Join(dir, "Claude", "claude_desktop_config.json")
+}
+
+func claudeDesktopInstalled(home string) bool {
+	if _, err := os.Stat(filepath.Dir(claudeDesktopConfig(home))); err == nil {
+		return true
+	}
+	_, err := os.Stat("/Applications/Claude.app")
+	return err == nil
+}
+
+func (c *connector) claudeDesktop(on bool) error {
+	c.say("Claude Desktop")
+	path := claudeDesktopConfig(c.home)
+	doc, err := readOrEmpty(path)
+	if err != nil {
+		return err
+	}
+	cfg := map[string]any{}
+	if strings.TrimSpace(doc) != "" {
+		if err := json.Unmarshal([]byte(doc), &cfg); err != nil {
+			return fmt.Errorf("%s is not valid JSON; fix it first: %w", path, err)
+		}
+	}
+	servers, _ := cfg["mcpServers"].(map[string]any)
+	if servers == nil {
+		servers = map[string]any{}
+	}
+	if on {
+		servers["ccmd"] = map[string]any{
+			"command": c.exe,
+			"args":    []string{"mcp"},
+			"env":     map[string]string{"CCMD_AGENT": "claude-desktop"},
+		}
+	} else {
+		if _, ok := servers["ccmd"]; !ok {
+			return nil
+		}
+		delete(servers, "ccmd")
+	}
+	if len(servers) == 0 {
+		delete(cfg, "mcpServers")
+	} else {
+		cfg["mcpServers"] = servers
+	}
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	next := string(data) + "\n"
+	if next == doc {
+		return nil
+	}
+	c.say("  MCP server: %s", path)
+	if on {
+		c.say("  usage: not tracked (Claude Desktop sends no telemetry)")
+	}
+	return c.writeFile(path, next)
+}
+
+// --- Codex (CLI, IDE extension, and Codex in the ChatGPT desktop app) ---
+//
+// All three read ~/.codex/config.toml, so one block covers them.
 
 func (c *connector) codexBlock(doc string) string {
 	outside := removeBlock(doc, tomlBegin, tomlEnd)
@@ -304,10 +388,7 @@ func (c *connector) codexBlock(doc string) string {
 }
 
 func (c *connector) connectCodex() error {
-	c.say("Codex CLI")
-	if _, err := exec.LookPath("codex"); err != nil {
-		c.say("  `codex` not found on PATH; configuring anyway")
-	}
+	c.say("Codex (CLI, IDE extension, ChatGPT desktop app)")
 	path := filepath.Join(c.home, ".codex", "config.toml")
 	doc, err := readOrEmpty(path)
 	if err != nil {
@@ -328,7 +409,7 @@ func (c *connector) connectCodex() error {
 }
 
 func (c *connector) disconnectCodex() error {
-	c.say("Codex CLI")
+	c.say("Codex (CLI, IDE extension, ChatGPT desktop app)")
 	path := filepath.Join(c.home, ".codex", "config.toml")
 	doc, err := readOrEmpty(path)
 	if err != nil {
@@ -379,17 +460,50 @@ func cmdDoctor(app *App, out io.Writer) error {
 		d, _ := readOrEmpty(path)
 		return strings.Contains(d, s)
 	}
-	if _, err := exec.LookPath("claude"); err == nil {
+	skip := func(label, why string) { fmt.Fprintf(out, "--   %s: %s\n", label, why) }
+	exists := func(paths ...string) bool {
+		for _, p := range paths {
+			if _, err := os.Stat(p); err == nil {
+				return true
+			}
+		}
+		return false
+	}
+	_, claudeErr := exec.LookPath("claude")
+	if claudeErr == nil || exists(filepath.Join(home, ".claude")) {
 		check(has(filepath.Join(home, ".claude", "CLAUDE.md"), mdBegin), "Claude Code: instructions", "ccmd connect claude")
 		check(has(filepath.Join(home, ".claude", "settings.json"), "CLAUDE_CODE_ENABLE_TELEMETRY"), "Claude Code: telemetry", "ccmd connect claude")
-		mcpOut, _ := exec.Command("claude", "mcp", "get", "ccmd").CombinedOutput()
-		check(strings.Contains(string(mcpOut), "mcp"), "Claude Code: MCP server", "ccmd connect claude")
+		if claudeErr == nil {
+			mcpOut, _ := exec.Command("claude", "mcp", "get", "ccmd").CombinedOutput()
+			check(strings.Contains(string(mcpOut), "mcp"), "Claude Code: MCP server", "ccmd connect claude")
+		} else {
+			skip("Claude Code: MCP server", "cannot check, `claude` is not on PATH")
+		}
+	} else {
+		skip("Claude Code", "not found")
 	}
-	if _, err := exec.LookPath("codex"); err == nil {
+	if claudeDesktopInstalled(home) {
+		d, _ := readOrEmpty(claudeDesktopConfig(home))
+		var cfg struct {
+			MCPServers map[string]any `json:"mcpServers"`
+		}
+		_ = json.Unmarshal([]byte(d), &cfg)
+		_, on := cfg.MCPServers["ccmd"]
+		check(on, "Claude Desktop: MCP server", "ccmd connect claude-desktop, then restart Claude Desktop")
+		skip("Claude Desktop: usage", "not tracked (no telemetry)")
+	} else {
+		skip("Claude Desktop", "not found")
+	}
+	// Codex CLI, its IDE extension and the ChatGPT desktop app share
+	// ~/.codex/config.toml, so look for any of them, not just the binary.
+	_, codexErr := exec.LookPath("codex")
+	if codexErr == nil || exists(filepath.Join(home, ".codex"), "/Applications/ChatGPT.app", "/Applications/Codex.app") {
 		cfg := filepath.Join(home, ".codex", "config.toml")
 		check(has(cfg, "[mcp_servers.ccmd]"), "Codex: MCP server", "ccmd connect codex")
 		check(has(cfg, "[otel"), "Codex: telemetry", "ccmd connect codex")
 		check(has(filepath.Join(home, ".codex", "AGENTS.md"), mdBegin), "Codex: instructions", "ccmd connect codex")
+	} else {
+		skip("Codex", "not found (no codex on PATH, no ~/.codex, no ChatGPT or Codex app)")
 	}
 	if !ok {
 		return errors.New("some checks failed")

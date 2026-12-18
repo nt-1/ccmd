@@ -281,3 +281,79 @@ func TestReconnectFollowsPortChange(t *testing.T) {
 		t.Fatalf("overwrote the person's value:\n%s", data)
 	}
 }
+
+func TestClaudeDesktop(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "") // so os.UserConfigDir follows HOME on Linux
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CCMD_HOME", t.TempDir())
+	path := claudeDesktopConfig(home)
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte(`{"mcpServers":{"other":{"command":"x"}},"theme":"dark"}`), 0o644)
+
+	var out bytes.Buffer
+	if err := run([]string{"connect"}, &out); err != nil { // "all" picks it up when installed
+		t.Fatal(err, out.String())
+	}
+	var cfg map[string]any
+	data, _ := os.ReadFile(path)
+	json.Unmarshal(data, &cfg)
+	servers := cfg["mcpServers"].(map[string]any)
+	ccmd, ok := servers["ccmd"].(map[string]any)
+	if !ok || servers["other"] == nil || cfg["theme"] != "dark" {
+		t.Fatalf("config:\n%s", data)
+	}
+	if ccmd["env"].(map[string]any)["CCMD_AGENT"] != "claude-desktop" || ccmd["args"].([]any)[0] != "mcp" {
+		t.Fatalf("ccmd entry: %v", ccmd)
+	}
+	if err := run([]string{"disconnect", "desktop"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	if strings.Contains(string(data), "ccmd") || !strings.Contains(string(data), "other") {
+		t.Fatalf("after disconnect:\n%s", data)
+	}
+	if err := run([]string{"connect", "chatgpt"}, &out); err == nil {
+		t.Fatal("unknown target accepted")
+	}
+}
+
+func TestDoctorFindsCodexWithoutBinary(t *testing.T) {
+	srv, _ := fakeAPI(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CCMD_HOME", t.TempDir())
+	t.Setenv("CCMD_URL", srv.URL)
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755) // e.g. only the ChatGPT desktop app
+	var out bytes.Buffer
+	run([]string{"doctor"}, &out)
+	if !strings.Contains(out.String(), "Codex: MCP server") || !strings.Contains(out.String(), "Claude Desktop: not found") {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	run([]string{"connect", "codex"}, &out)
+	out.Reset()
+	run([]string{"doctor"}, &out)
+	if !strings.Contains(out.String(), "ok   Codex: MCP server") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestNoProjectOutsideRepo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CCMD_PROJECT", "")
+	if p := detectProject("/"); p != "" {
+		t.Fatalf("project at / = %q", p)
+	}
+	if p := detectProject(home); p != "" {
+		t.Fatalf("project at home = %q", p)
+	}
+	app := &App{cfg: &Config{Person: "alice"}, project: ""}
+	if _, err := app.Remember(MemoryItem{Text: "x"}); err == nil || !strings.Contains(err.Error(), "name the project") {
+		t.Fatalf("err = %v", err)
+	}
+}

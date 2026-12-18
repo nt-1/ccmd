@@ -37,8 +37,8 @@ Usage
 Setup
   ccmd use <url|local>                          point at a CCMD API
   ccmd root add <path> --as <name> | root list | root rm <name>
-  ccmd connect [claude|codex|all] [--dry-run]   wire agents to CCMD
-  ccmd disconnect [claude|codex|all]
+  ccmd connect [claude|claude-desktop|codex|all] [--dry-run]   wire agents to CCMD
+  ccmd disconnect [claude|claude-desktop|codex|all]
   ccmd doctor
   ccmd mcp                                      MCP server over stdio (agents launch this)
   ccmd version

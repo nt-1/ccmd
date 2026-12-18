@@ -68,7 +68,7 @@ var mcpTools = []mcpTool{
 			"open_questions": strs("Questions still open"),
 			"notes":          str("Anything else the next agent needs"),
 			"checkpoint":     map[string]any{"type": "string", "enum": []string{"auto", "approve"}, "description": "approve: a human must approve before pickup"},
-			"project":        str("Project name (default: current git repository)"),
+			"project":        str("Project name. Default: the current git repository. Required in desktop apps, which have no repository: use the name the user uses"),
 		}, "goal", "done_means"),
 	},
 	{
@@ -79,7 +79,7 @@ var mcpTools = []mcpTool{
 		InputSchema: obj(map[string]any{
 			"id":      str("Handoff id (hof_...), optional"),
 			"peek":    map[string]any{"type": "boolean", "description": "Show without claiming"},
-			"project": str("Project name (default: current git repository)"),
+			"project": str("Project name. Default: the current git repository. Required in desktop apps, which have no repository: use the name the user uses"),
 		}),
 	},
 	{
@@ -100,7 +100,7 @@ var mcpTools = []mcpTool{
 			"scope":    map[string]any{"type": "string", "enum": []string{"project", "person", "shared"}, "description": "Default: project"},
 			"refs":     strs("Related files (absolute paths) or URLs"),
 			"replaces": str("Id of the item this supersedes (mem_...)"),
-			"project":  str("Project name (default: current git repository)"),
+			"project":  str("Project name. Default: the current git repository. Required in desktop apps, which have no repository: use the name the user uses"),
 		}, "text"),
 	},
 	{

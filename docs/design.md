@@ -255,6 +255,14 @@ Made while building plan step 4. Change them here first.
   (instructions files, Codex `config.toml`) or adds only its own env keys
   (Claude `settings.json`), so `ccmd disconnect` reverts cleanly. Gemini is
   not wired yet.
+- **Desktop apps:** Claude Desktop gets `ccmd mcp` in
+  `claude_desktop_config.json` (`CCMD_AGENT=claude-desktop`); no usage, as it
+  has no telemetry. Codex in the ChatGPT desktop app and the IDE extension
+  read the CLI's `~/.codex/config.toml`, so `ccmd connect codex` covers them.
+  ChatGPT's own chat only reaches remote HTTPS MCP servers, so it waits for
+  step 4b. Desktop apps start MCP servers outside any repository, so there
+  the project is empty and the agent passes it; recall and pickup then search
+  every project.
 - **Ports:** every host port in `docker-compose.yml` is set from `.env`
   (`CCMD_*_PORT`, defaults unchanged) and bound to 127.0.0.1. The CLI, the
   API run from source, the tests and `ccmd connect` read the same variables;
