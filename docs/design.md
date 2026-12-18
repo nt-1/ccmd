@@ -255,6 +255,10 @@ Made while building plan step 4. Change them here first.
   (instructions files, Codex `config.toml`) or adds only its own env keys
   (Claude `settings.json`), so `ccmd disconnect` reverts cleanly. Gemini is
   not wired yet.
+- **Ports:** every host port in `docker-compose.yml` is set from `.env`
+  (`CCMD_*_PORT`, defaults unchanged) and bound to 127.0.0.1. The CLI, the
+  API run from source, the tests and `ccmd connect` read the same variables;
+  `make` loads `.env`, and `make setup` re-points the CLI and agents.
 
 ## 7. Open questions
 - Python vs TypeScript for the server (Python assumed).

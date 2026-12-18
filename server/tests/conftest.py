@@ -4,10 +4,10 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from ccmd_api.config import Settings
+from ccmd_api.config import Settings, default_database_url
 from ccmd_api.main import create_app
 
-DB = os.environ.get("CCMD_TEST_DATABASE_URL", "postgresql://ccmd:ccmd@localhost:5432/ccmd_test")
+DB = os.environ.get("CCMD_TEST_DATABASE_URL") or default_database_url("ccmd_test")
 
 
 def _ensure_db() -> None:

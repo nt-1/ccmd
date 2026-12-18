@@ -221,3 +221,63 @@ func TestMCP(t *testing.T) {
 		t.Fatalf("errors: %s / %s", lines[3], lines[4])
 	}
 }
+
+func TestPortsFromEnv(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CCMD_HOME", t.TempDir())
+	t.Setenv("CCMD_API_PORT", "18787")
+	t.Setenv("CCMD_OTLP_GRPC_PORT", "14317")
+	t.Setenv("CCMD_OTLP_HTTP_PORT", "14318")
+	cfg, err := loadConfig()
+	if err != nil || cfg.Endpoint != "http://127.0.0.1:18787" {
+		t.Fatalf("endpoint %q, %v", cfg.Endpoint, err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"connect"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	toml, _ := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if !strings.Contains(string(settings), "localhost:14317") || !strings.Contains(string(toml), "localhost:14318/v1/logs") {
+		t.Fatalf("settings:\n%s\ntoml:\n%s", settings, toml)
+	}
+}
+
+func TestReconnectFollowsPortChange(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CCMD_HOME", t.TempDir())
+	var out bytes.Buffer
+	if err := run([]string{"connect", "claude"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CCMD_OTLP_GRPC_PORT", "14317")
+	if err := run([]string{"connect", "claude"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".claude", "settings.json")
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "localhost:14317") {
+		t.Fatalf("not updated:\n%s", data)
+	}
+	t.Setenv("CCMD_OTLP_GRPC_PORT", "")
+	if err := run([]string{"disconnect", "claude"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	if strings.Contains(string(data), "OTEL") || strings.Contains(string(data), "CLAUDE_CODE") {
+		t.Fatalf("not removed:\n%s", data)
+	}
+	// A value the person set themselves is left alone.
+	os.WriteFile(path, []byte(`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://collector.example:4317"}}`), 0o644)
+	if err := run([]string{"connect", "claude"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	if !strings.Contains(string(data), "collector.example") {
+		t.Fatalf("overwrote the person's value:\n%s", data)
+	}
+}

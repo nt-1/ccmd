@@ -1,6 +1,7 @@
 # CCMD local stack. Start with `docker compose up -d`.
-# Ports: CCMD API 8787, Postgres 5432, Kafka 9092, OTLP gRPC 4317 / HTTP 4318,
-# SilverBullet 3000.
+# Host ports (all on 127.0.0.1), overridable in .env (see .env.example):
+#   CCMD API 8787, Postgres 5432, Kafka 9092, OTLP gRPC 4317 / HTTP 4318,
+#   SilverBullet 3000.
 name: ccmd
 
 services:
@@ -10,7 +11,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-ccmd}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ccmd}
       POSTGRES_DB: ${POSTGRES_DB:-ccmd}
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:${CCMD_POSTGRES_PORT:-5432}:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./ops/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -21,12 +22,12 @@ services:
 
   kafka:
     image: apache/kafka:4.0.0
-    ports: ["9092:9092"]
+    ports: ["127.0.0.1:${CCMD_KAFKA_PORT:-9092}:9092"]
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: INTERNAL://:19092,CONTROLLER://:9093,EXTERNAL://:9092
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:${CCMD_KAFKA_PORT:-9092}
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
@@ -61,7 +62,7 @@ services:
   # Bound to localhost only: there is no auth unless CCMD_API_TOKEN is set.
   api:
     build: ./server
-    ports: ["127.0.0.1:8787:8787"]
+    ports: ["127.0.0.1:${CCMD_API_PORT:-8787}:8787"]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-ccmd}:${POSTGRES_PASSWORD:-ccmd}@postgres:5432/${POSTGRES_DB:-ccmd}
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
@@ -80,7 +81,7 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.130.0
     command: ["--config=/etc/otelcol/config.yaml"]
-    ports: ["4317:4317", "4318:4318"]
+    ports: ["127.0.0.1:${CCMD_OTLP_GRPC_PORT:-4317}:4317", "127.0.0.1:${CCMD_OTLP_HTTP_PORT:-4318}:4318"]
     volumes:
       - ./ops/otel-collector.yaml:/etc/otelcol/config.yaml:ro
     environment:
@@ -91,7 +92,7 @@ services:
 
   silverbullet:
     image: ghcr.io/silverbulletmd/silverbullet:latest
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:${CCMD_SILVERBULLET_PORT:-3000}:3000"]
     environment:
       SB_USER: ${SB_USER:-ccmd:ccmd}
     volumes:

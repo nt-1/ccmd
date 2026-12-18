@@ -359,7 +359,7 @@ func cmdUse(args []string, out io.Writer) error {
 	}
 	cfg.Endpoint = args[0]
 	if args[0] == "local" {
-		cfg.Endpoint = defaultEndpoint
+		cfg.Endpoint = defaultEndpoint()
 	}
 	if err := cfg.save(); err != nil {
 		return err

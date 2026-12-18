@@ -70,5 +70,7 @@ def run() -> None:
         "ccmd_api.main:create_app",
         factory=True,
         host=os.environ.get("CCMD_HOST", "127.0.0.1"),
-        port=int(os.environ.get("CCMD_PORT", "8787")),
+        # CCMD_PORT inside the container; CCMD_API_PORT (from .env) when run
+        # from source with `make api`.
+        port=int(os.environ.get("CCMD_PORT") or os.environ.get("CCMD_API_PORT") or "8787"),
     )
