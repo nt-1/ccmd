@@ -68,3 +68,48 @@ CREATE TABLE IF NOT EXISTS outbox (
     published_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS outbox_pending_idx ON outbox (id) WHERE published_at IS NULL;
+
+-- OAuth for remote MCP clients (claude.ai, ChatGPT...). CCMD is its own
+-- authorization server; Google only confirms who signs in. Codes and tokens
+-- are stored as SHA-256 hashes, never in clear.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id     text PRIMARY KEY,          -- ours (DCR) or an https URL (CIMD)
+    client_name   text NOT NULL DEFAULT '',
+    redirect_uris jsonb NOT NULL,
+    kind          text NOT NULL,             -- dcr | cimd
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    fetched_at    timestamptz NOT NULL DEFAULT now()
+);
+
+-- A sign-in in progress, between the consent page and Google's callback.
+CREATE TABLE IF NOT EXISTS oauth_pending (
+    id             text PRIMARY KEY,
+    client_id      text NOT NULL,
+    redirect_uri   text NOT NULL,
+    code_challenge text NOT NULL,
+    client_state   text,
+    created_at     timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash      text PRIMARY KEY,
+    client_id      text NOT NULL,
+    redirect_uri   text NOT NULL,
+    code_challenge text NOT NULL,
+    email          text NOT NULL,
+    expires_at     timestamptz NOT NULL,
+    used_at        timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    token_hash text PRIMARY KEY,
+    kind       text NOT NULL,                -- access | refresh
+    grant_id   text NOT NULL,                -- one sign-in; refresh rotation keeps it
+    client_id  text NOT NULL,
+    agent      text NOT NULL,
+    email      text NOT NULL,
+    expires_at timestamptz NOT NULL,
+    revoked_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS oauth_tokens_grant_idx ON oauth_tokens (grant_id);

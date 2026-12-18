@@ -22,7 +22,9 @@ Do not add features beyond the current plan step unless asked.
 - Do not push, open a PR, merge or deploy unless explicitly asked.
 - Tests: `make test` (API tests need Postgres from `make up`).
 - Keep the CLI, the MCP tools and the API models in step: a field added to
-  `server/src/ccmd_api/models.py` goes into `cli/core.go` and `cli/mcp.go`.
+  `server/src/ccmd_api/models.py` goes into `cli/core.go` and `cli/mcp.go`,
+  and into `server/src/ccmd_api/remote_mcp.py` (the `/mcp` tools for cloud
+  chats).
 
 ## Using CCMD while you work
 If `ccmd` is connected (`ccmd doctor`), use it on this repo too:

@@ -1,7 +1,7 @@
 ---
 title: CCMD design
-status: v1 built (plan step 4)
-updated: 2026-12-17
+status: v1 built (plan step 4); 4b local version built
+updated: 2026-12-18
 ---
 
 # CCMD: design
@@ -120,9 +120,10 @@ Browser agents (Gemini web "custom apps", ChatGPT and claude.ai custom
 connectors) call an MCP server **from the provider's cloud**, so they cannot
 reach `localhost`. CCMD therefore exposes MCP over HTTP at a public,
 authenticated URL:
-- **Development:** a tunnel (Cloudflare Tunnel or Tailscale Funnel) in front
-  of the local server.
-- **Production:** the same endpoint on Cloud Run.
+- **Development:** Tailscale Funnel in front of the local server (a fixed
+  `*.ts.net` address, so a connector is added once).
+- **Production:** the same container on an always-on host, after a few days
+  of testing the local version. To be decided then (cost first).
 - **Auth from day one:** OAuth, with dynamic client registration (Gemini
   supports it). A public endpoint without auth would expose all memory.
 - Local CLIs (Claude Code, Codex, Gemini CLI) can use the same endpoint or a
@@ -259,10 +260,31 @@ Made while building plan step 4. Change them here first.
   `claude_desktop_config.json` (`CCMD_AGENT=claude-desktop`); no usage, as it
   has no telemetry. Codex in the ChatGPT desktop app and the IDE extension
   read the CLI's `~/.codex/config.toml`, so `ccmd connect codex` covers them.
-  ChatGPT's own chat only reaches remote HTTPS MCP servers, so it waits for
+  ChatGPT's own chat only reaches remote HTTPS MCP servers, so it uses
   step 4b. Desktop apps start MCP servers outside any repository, so there
   the project is empty and the agent passes it; recall and pickup then search
   every project.
+- **Remote MCP (4b):** `/mcp` on the API, Streamable HTTP, stateless, JSON
+  responses, built on the official MCP Python SDK. Same tool names and
+  arguments as `ccmd mcp` (a test compares them with `cli/mcp.go`); tools call
+  the same functions as the REST routes. Remote agents have no folder, so
+  they pass the project.
+- **Sign-in (4b):** CCMD is its own OAuth 2.1 authorization server: PKCE
+  (S256), Dynamic Client Registration and Client ID Metadata Documents, so
+  claude.ai, ChatGPT and Claude Code connect with no setup. Identity comes
+  from Google (OpenID Connect) and only `CCMD_ALLOWED_EMAILS` get in. A consent
+  page names the app and where it returns, and a cookie ties Google's answer
+  to the browser that started. Access tokens last 1 hour; refresh tokens
+  rotate, and reusing one revokes the sign-in. Codes and tokens are stored
+  hashed. Chosen over Auth0 (one less vendor) and a passphrase (weaker).
+- **Public mode (4b):** `CCMD_PUBLIC_URL` turns it on. Sign-in pages are open,
+  `/mcp` takes OAuth tokens, every other route needs `CCMD_API_TOKEN`. Locally
+  it runs as a second container (`api-public`, port 8788, `make public`) that
+  shares Postgres with the normal API, so local agents and the tunnel never
+  share a port, and it has no static token, so the tunnel reaches `/mcp`
+  only. `CCMD_REQUIRE_PUBLIC` makes it refuse to start without sign-in.
+- **Agent names for remote clients:** from the app's own name: `claude-ai`,
+  `chatgpt`, `claude-code`, `gemini`, else a slug of the name.
 - **Ports:** every host port in `docker-compose.yml` is set from `.env`
   (`CCMD_*_PORT`, defaults unchanged) and bound to 127.0.0.1. The CLI, the
   API run from source, the tests and `ccmd connect` read the same variables;
@@ -292,6 +314,8 @@ Made while building plan step 4. Change them here first.
    ✓ Built; see section 6. Next: use it for real between Claude Code and
    Codex and fix what hurts.
 4b. Public MCP over HTTP with OAuth, tested through a tunnel, then deployed
-   to Cloud Run so browser agents and Claude projects can connect.
+   so browser agents and Claude projects can connect. ✓ Local version built
+   (Tailscale Funnel, Google sign-in; see section 6 and `docs/remote.md`).
+   Next: a few days of real use, then choose the always-on host.
 5. Coordinator v1: Hermes connected over MCP with the CCMD memory
    provider, running fixed chain recipes and one scheduled job.
