@@ -30,11 +30,13 @@ or the ` + "`ccmd`" + ` command if the tools are not available.
 - Save durable decisions and facts with ` + "`remember`" + `. Use ` + "`recall`" + ` before asking the user
   something they may already have told another agent.`
 
-var claudeTelemetry = map[string]string{
-	"CLAUDE_CODE_ENABLE_TELEMETRY": "1",
-	"OTEL_LOGS_EXPORTER":           "otlp",
-	"OTEL_EXPORTER_OTLP_PROTOCOL":  "grpc",
-	"OTEL_EXPORTER_OTLP_ENDPOINT":  "http://localhost:4317",
+func claudeTelemetry() map[string]string {
+	return map[string]string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+		"OTEL_LOGS_EXPORTER":           "otlp",
+		"OTEL_EXPORTER_OTLP_PROTOCOL":  "grpc",
+		"OTEL_EXPORTER_OTLP_ENDPOINT":  "http://localhost:" + port("CCMD_OTLP_GRPC_PORT", "4317"),
+	}
 }
 
 type connector struct {
@@ -229,18 +231,42 @@ func (c *connector) claudeSettings(on bool) error {
 	if env == nil {
 		env = map[string]any{}
 	}
+	// Remember what ccmd wrote, so a later connect (say, after a port
+	// change) can update it and disconnect can remove it, without touching
+	// values the person set themselves.
+	ledgerPath := filepath.Join(ccmdHome(), "connected-claude-env.json")
+	wrote := map[string]string{}
+	if data, err := os.ReadFile(ledgerPath); err == nil {
+		_ = json.Unmarshal(data, &wrote)
+	}
+	ours := func(k string, cur any) bool {
+		return cur == claudeTelemetry()[k] || (wrote[k] != "" && cur == wrote[k])
+	}
 	changed := false
-	for k, v := range claudeTelemetry {
+	for k, v := range claudeTelemetry() {
 		cur, has := env[k]
 		switch {
-		case on && !has:
+		case on && cur == v:
+			wrote[k] = v
+		case on && (!has || ours(k, cur)):
 			env[k] = v
+			wrote[k] = v
 			changed = true
-		case on && cur != v:
+		case on:
 			c.say("  telemetry: leaving your %s=%v as it is", k, cur)
-		case !on && has && cur == v:
+		case !on && has && ours(k, cur):
 			delete(env, k)
+			delete(wrote, k)
 			changed = true
+		}
+	}
+	if !c.dryRun {
+		if !on {
+			wrote = map[string]string{}
+		}
+		if err := os.MkdirAll(filepath.Dir(ledgerPath), 0o700); err == nil {
+			data, _ := json.Marshal(wrote)
+			_ = os.WriteFile(ledgerPath, data, 0o600)
 		}
 	}
 	if !changed {
@@ -272,7 +298,7 @@ func (c *connector) codexBlock(doc string) string {
 		if b.Len() > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString("[otel]\nlog_user_prompt = false\n\n[otel.exporter.otlp-http]\nendpoint = \"http://localhost:4318/v1/logs\"\nprotocol = \"binary\"\n")
+		b.WriteString("[otel]\nlog_user_prompt = false\n\n[otel.exporter.otlp-http]\nendpoint = \"http://localhost:" + port("CCMD_OTLP_HTTP_PORT", "4318") + "/v1/logs\"\nprotocol = \"binary\"\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

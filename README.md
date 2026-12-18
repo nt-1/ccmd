@@ -15,14 +15,44 @@ Needs Docker, Go 1.24+ and (for development) `uv`.
 
 ```sh
 git clone https://github.com/nt-1/ccmd && cd ccmd
+cp .env.example .env     # optional: change ports or passwords (see below)
 make up                  # API on :8787, Postgres, Kafka, OTel Collector, SilverBullet
 make install             # builds ccmd into $(go env GOPATH)/bin
+make setup               # points ccmd at the API and wires Claude Code and Codex
+                         # (MCP, instructions, telemetry) on the ports in .env
 ccmd root add ~/Documents/Work --as work   # optional: portable file references
-ccmd connect             # wires Claude Code and Codex to CCMD (MCP, instructions, telemetry)
 ccmd doctor
 ```
 
-Restart Claude Code and Codex after `ccmd connect`.
+Restart Claude Code and Codex after `make setup`.
+
+### Port already in use?
+
+If `make up` fails with `port is already allocated`, something else on your
+machine uses that port (often a local Postgres on 5432). Set another host port
+in `.env`, then start again and re-run setup so the CLI and agents follow:
+
+```sh
+cp .env.example .env     # if you have not yet
+# edit .env, for example: CCMD_POSTGRES_PORT=5433
+make up && make setup
+```
+
+| Variable | Default | Service |
+|---|---|---|
+| `CCMD_API_PORT` | 8787 | CCMD API |
+| `CCMD_POSTGRES_PORT` | 5432 | Postgres |
+| `CCMD_KAFKA_PORT` | 9092 | Kafka |
+| `CCMD_OTLP_GRPC_PORT` | 4317 | OTel Collector, gRPC |
+| `CCMD_OTLP_HTTP_PORT` | 4318 | OTel Collector, HTTP |
+| `CCMD_SILVERBULLET_PORT` | 3000 | SilverBullet |
+
+Only the ports on your machine change; the services still talk to each other
+on their usual ports inside Docker. Every port listens on 127.0.0.1 only.
+`make` reads `.env`. Outside `make`, `ccmd` follows `CCMD_API_PORT` and the
+OTLP variables when they are set in your shell, and `ccmd use <url>` points
+it at any API. Re-running `make setup` after a port change updates
+what `ccmd connect` wrote earlier, and leaves settings you made yourself alone.
 
 ## Use it
 
@@ -46,6 +76,8 @@ ccmd usage --since 7d --by model
 
 `ccmd help` lists every command. See [AGENTS.md](AGENTS.md) for what agents
 are told.
+
+Default addresses (see the port table above to change them):
 
 | Service | URL |
 |---|---|

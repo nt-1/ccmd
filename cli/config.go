@@ -12,7 +12,15 @@ import (
 	"strings"
 )
 
-const defaultEndpoint = "http://127.0.0.1:8787"
+// Host ports follow the same variables as docker-compose.yml and .env.
+func port(env, def string) string {
+	if v := os.Getenv(env); v != "" {
+		return v
+	}
+	return def
+}
+
+func defaultEndpoint() string { return "http://127.0.0.1:" + port("CCMD_API_PORT", "8787") }
 
 // Config lives in ~/.ccmd/config.json (or $CCMD_HOME/config.json).
 type Config struct {
@@ -32,7 +40,7 @@ func ccmdHome() string {
 }
 
 func loadConfig() (*Config, error) {
-	c := &Config{Endpoint: defaultEndpoint, Roots: map[string]string{}}
+	c := &Config{Endpoint: defaultEndpoint(), Roots: map[string]string{}}
 	c.path = filepath.Join(ccmdHome(), "config.json")
 	data, err := os.ReadFile(c.path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
