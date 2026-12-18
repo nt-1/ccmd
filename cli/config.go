@@ -98,7 +98,9 @@ func detectAgent() string {
 	return ""
 }
 
-// detectProject is the git repository name, or the folder name.
+// detectProject is the git repository name, or the folder name. It is empty
+// when there is no meaningful folder: desktop apps start MCP servers in / or
+// the home folder, and then the agent must name the project itself.
 func detectProject(dir string) string {
 	if v := os.Getenv("CCMD_PROJECT"); v != "" {
 		return v
@@ -107,6 +109,10 @@ func detectProject(dir string) string {
 	cmd.Dir = dir
 	if out, err := cmd.Output(); err == nil {
 		return filepath.Base(strings.TrimSpace(string(out)))
+	}
+	home, _ := os.UserHomeDir()
+	if clean := filepath.Clean(dir); dir == "" || clean == "/" || clean == filepath.Clean(home) || clean == filepath.Dir(clean) {
+		return ""
 	}
 	return filepath.Base(dir)
 }

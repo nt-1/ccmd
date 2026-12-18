@@ -161,7 +161,7 @@ func (a *App) ListHandoffs(status string, allProjects bool, forMe bool) ([]Hando
 	if status != "" {
 		q.Set("status", status)
 	}
-	if !allProjects {
+	if !allProjects && a.project != "" {
 		q.Set("project", a.project)
 	}
 	if forMe && a.agent != "" {
@@ -187,7 +187,7 @@ func (a *App) Pickup(id string, peek bool) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			if len(list) > 0 {
+			if len(list) > 0 && a.project != "" {
 				note = fmt.Sprintf("> Note: no open handoff for project `%s`; this one is for `%s`.\n\n", a.project, list[0].Project)
 			}
 		}
@@ -247,6 +247,9 @@ func (a *App) Remember(m MemoryItem) (*MemoryItem, error) {
 		switch m.Scope {
 		case "project":
 			m.ScopeName = a.project
+			if m.ScopeName == "" {
+				return nil, errors.New("no project here (not in a git repository): name the project, or use scope person or shared")
+			}
 		case "person":
 			m.ScopeName = a.cfg.Person
 		}
@@ -282,7 +285,7 @@ func (a *App) Recall(o RecallOpts) ([]MemoryItem, error) {
 	if o.Scope != "" {
 		q.Set("scope", o.Scope)
 	}
-	if !o.AllProjects && o.Scope == "" {
+	if !o.AllProjects && o.Scope == "" && a.project != "" {
 		q.Set("project", a.project)
 		q.Set("person", a.cfg.Person)
 	}
@@ -312,7 +315,10 @@ func (a *App) renderBriefing(h *Handoff, mem []MemoryItem, claimed bool) string 
 	if h.From.Person != "" {
 		w(" (%s)", h.From.Person)
 	}
-	w(" to **%s**, project `%s`", h.To.Agent, h.Project)
+	w(" to **%s**", h.To.Agent)
+	if h.Project != "" {
+		w(", project `%s`", h.Project)
+	}
 	if h.CreatedAt != nil {
 		w(", created %s", h.CreatedAt.Local().Format("2 Jan 15:04"))
 	}

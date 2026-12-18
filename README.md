@@ -24,7 +24,23 @@ ccmd root add ~/Documents/Work --as work   # optional: portable file references
 ccmd doctor
 ```
 
-Restart Claude Code and Codex after `make setup`.
+Restart Claude Code, Codex and Claude Desktop after `make setup`.
+
+### Which apps connect
+
+`ccmd connect` (or `make setup`) wires every app below that it finds;
+`ccmd connect <name>` does one.
+
+| App | `ccmd connect` | Shared memory and handoffs | Usage |
+|---|---|---|---|
+| Claude Code (terminal, IDE) | `claude` | yes | yes |
+| Claude Desktop (chat) | `claude-desktop` | yes, through the MCP tools | no: it sends no telemetry |
+| Codex CLI, Codex IDE extension, Codex in the ChatGPT desktop app | `codex` | yes (all three share `~/.codex/config.toml`) | yes |
+| ChatGPT chat, claude.ai and Gemini on the web | not yet | needs CCMD reachable over HTTPS (plan step 4b) | no |
+| Gemini CLI | not yet | later | later |
+
+Desktop apps have no project folder, so in them name the project when you ask
+("pick up the ccmd handoff", "remember for ccmd that ...").
 
 ### Port already in use?
 
