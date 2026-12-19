@@ -10,4 +10,5 @@ examples/memory/_plug/
 examples/memory/.silverbullet*
 # Go build output
 /cli/ccmd
+/cli/cli
 /bin/
