@@ -633,6 +633,13 @@ func cmdDoctor(app *App, out io.Writer) error {
 		var hs []Handoff
 		err = app.api.do("GET", "/v1/handoffs", map[string][]string{"limit": {"1"}}, nil, &hs)
 		check(err == nil, "API accepts requests", "check CCMD_TOKEN / token in "+app.cfg.path)
+		if nb, err := app.NotebookStatus(); err == nil {
+			if !nb.Configured {
+				fmt.Fprintln(out, "     Gemini web not set up (optional): see docs/gemini.md")
+			} else {
+				check(nb.OK, fmt.Sprintf("Gemini web: notebook %q", nb.Notebook), nb.Error)
+			}
+		}
 	}
 	fmt.Fprintf(out, "     person %q, project %q, agent %q\n", app.cfg.Person, app.project, orDash(app.agent))
 	for n, p := range app.cfg.Roots {

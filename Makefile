@@ -19,6 +19,7 @@ help:
 	@echo "make tunnel    expose it with Tailscale Funnel; make tunnel-off stops it"
 
 up:
+	@mkdir -p $(HOME)/.config/gcloud  # mounted for the Gemini Notebook; must be yours, not Docker's
 	docker compose up -d --build
 
 down:
@@ -44,6 +45,7 @@ api:
 	cd server && uv run ccmd-api
 
 public:
+	@mkdir -p $(HOME)/.config/gcloud
 	docker compose --profile public up -d --build api-public
 	@echo "public API on 127.0.0.1:$(CCMD_PUBLIC_API_PORT); next: make tunnel"
 

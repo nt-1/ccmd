@@ -1,22 +1,10 @@
 package main
 
 import (
-	"flag"
 	"os/exec"
 	"runtime"
 	"strings"
 )
-
-// flagSet reports whether a flag was given on the command line.
-func flagSet(fs *flag.FlagSet, name string) bool {
-	found := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == name {
-			found = true
-		}
-	})
-	return found
-}
 
 // copyText puts text on the clipboard (macOS pbcopy, else xclip or wl-copy).
 // A variable so tests can replace it.

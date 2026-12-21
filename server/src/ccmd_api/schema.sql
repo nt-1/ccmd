@@ -22,21 +22,13 @@ CREATE TABLE IF NOT EXISTS handoffs (
     approved_at   timestamptz,
     picked_up_at  timestamptz
 );
+-- Delivery to a place an agent reads when it cannot connect (Gemini Notebook).
+ALTER TABLE handoffs ADD COLUMN IF NOT EXISTS delivered_to text;
+ALTER TABLE handoffs ADD COLUMN IF NOT EXISTS delivered_at timestamptz;
+ALTER TABLE handoffs ADD COLUMN IF NOT EXISTS delivery_error text;
+-- Handoff links (21 Dec, replaced by the Gemini Notebook the same day).
+DROP TABLE IF EXISTS handoff_links;
 CREATE INDEX IF NOT EXISTS handoffs_open_idx ON handoffs (status, project, created_at DESC);
-
--- Secret links to one handoff (/h/<token>), for chats that cannot connect
--- to CCMD (Gemini web in the UK). Opening one picks the handoff up.
-CREATE TABLE IF NOT EXISTS handoff_links (
-    token_hash  text PRIMARY KEY,           -- SHA-256 of the token, never in clear
-    handoff_id  text NOT NULL REFERENCES handoffs(id),
-    agent       text NOT NULL,
-    created_at  timestamptz NOT NULL DEFAULT now(),
-    expires_at  timestamptz NOT NULL,
-    revoked_at  timestamptz,
-    opened_at   timestamptz,
-    opens       int NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS handoff_links_handoff_idx ON handoff_links (handoff_id);
 
 CREATE TABLE IF NOT EXISTS memory_items (
     id           text PRIMARY KEY,

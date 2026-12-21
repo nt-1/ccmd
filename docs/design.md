@@ -129,8 +129,8 @@ authenticated URL:
 - Local CLIs (Claude Code, Codex, Gemini CLI) can use the same endpoint or a
   local one.
 - Note (Dec 2026): Gemini web custom apps are US-only, personal accounts,
-  English. Until they open in the UK, Gemini web reads handoffs through
-  **handoff links** (below); the `/mcp` endpoint plugs in unchanged once they do.
+  English. Until they open in the UK, Gemini web gets handoffs through the
+  **Gemini Notebook** (section 6); `/mcp` plugs in unchanged once they do.
 
 ### Connecting tools: `ccmd connect`
 Integration must take one command.
@@ -283,20 +283,27 @@ Made while building plan step 4. Change them here first.
   it runs as a second container (`api-public`, port 8788, `make public`) that
   shares Postgres with the normal API, so local agents and the tunnel never
   share a port, and it has no static token, so the tunnel reaches `/mcp`
-  only. `CCMD_REQUIRE_PUBLIC` makes it refuse to start without
-  `CCMD_PUBLIC_URL`; without Google settings it serves links only.
-- **Handoff links (Gemini web, 21 Dec):** for chats that cannot add a
-  connector. `ccmd pickup <id> --gemini` asks the API for a secret link
-  (`/h/<token>`), copies a one-line prompt with it and opens Gemini; the
-  person pastes it. Opening the link picks the handoff up (agent `gemini`)
-  and returns the briefing as plain text with project and shared memory, not
-  person memory. The token is 256 random bits stored hashed, expires (24 h by
-  default, at most 7 days), opens at most 20 times, and `ccmd unlink <id>`
-  revokes it. The public API serves links without sign-in, so it can run
-  with only the tunnel: without Google settings, OAuth and `/mcp` stay off.
-  Chosen over a Google Drive mirror (needs Drive write access, more code) and
-  copy-paste of the whole briefing. Gemini hands back by summarising; the
-  person passes that on with `ccmd handoff` (one way for now).
+  only. `CCMD_REQUIRE_PUBLIC` makes it refuse to start without sign-in.
+- **Gemini web through the Gemini Notebook (21 Dec):** Gemini web cannot add
+  connectors in the UK and would not fetch a secret link from a `ts.net`
+  address (tried the same day in PR 6, removed). It does read the person's
+  Gemini Notebook notebooks. So when a handoff is addressed to `gemini` (on
+  create, or on approval when it waits for a human), the API adds its
+  briefing as a Markdown source to one notebook, "CCMD handoffs"
+  (`CCMD_GEMINI_NOTEBOOK`), found by title or created once, and marks the
+  handoff picked up by `gemini`: from then on Gemini has it and CCMD cannot
+  see whether it was read. The person says "@Gemini Notebook pick up hof_…".
+  The source title starts with the date and id. Only project and shared
+  memory go in, never person memory, since the content then lives at Google.
+  If adding fails the handoff stays open with `delivery_error`, and
+  `ccmd notebook push <id>` retries. Uses the Gemini Notebook API (public
+  preview, personal Google accounts) with the person's gcloud
+  application-default credentials (notebook scope) mounted read-only, so no
+  OAuth client, no tunnel and the Mac may sleep afterwards. It can add
+  sources but not delete them, so old handoffs stay in the notebook. Handing
+  back from Gemini is a summary the person passes to `ccmd handoff`. Chosen
+  over a Google Drive doc (needs Drive write access) and copying the
+  briefing to the clipboard (a long paste each time).
 - **Agent names for remote clients:** from the app's own name: `claude-ai`,
   `chatgpt`, `claude-code`, `gemini`, else a slug of the name.
 - **Ports:** every host port in `docker-compose.yml` is set from `.env`
@@ -328,7 +335,7 @@ Runs on first use (any `ccmd` command with no config) and any time after.
    [x] Antigravity (agy)        directly
    Web chats, do you use them?
    [ ] ChatGPT / claude.ai      the tunnel + Google sign-in, one paste per app
-   [ ] Gemini web               handoff links (no setup)
+   [ ] Gemini web               Gemini Notebook (one gcloud sign-in)
    Connect the ticked ones? [Y/n]
    ```
 4. **Proves it works:** each connected agent gets a check (`ccmd doctor`),
@@ -355,7 +362,7 @@ local `ccmd mcp`/CLI since a cloud chat cannot start apps on your Mac):
 | Claude Code, Codex CLI, Antigravity | New Terminal tab in the same folder running `claude "pick up hof_…"` (or `codex`, `agy`). Nothing to type. |
 | Claude desktop, ChatGPT/Codex app | Opens the app with the pickup request on the clipboard; paste it or say "continue". |
 | claude.ai, ChatGPT web | Opens the site with "pick up hof_…" prefilled where supported. |
-| Gemini web | The existing link flow (PR 6), automatically. |
+| Gemini web | Already in the Gemini Notebook (the API adds it); opens Gemini with "@Gemini Notebook pick up hof_…" on the clipboard. |
 
 **Receiving side: nothing, or one word.** Three safety nets, so it also
 works when Y was already open or opened later by hand:
@@ -371,13 +378,13 @@ works when Y was already open or opened later by hand:
 ### 7.3 How it is built
 - **Agent names live in the API** (`agents.py`): "Claude Code", "agy",
   "ChatGPT" are normalised on create and pickup, so every client (CLI, local
-  MCP, `/mcp`, links) agrees. `claude` is a family: Claude Code, Claude
+  MCP, `/mcp`) agrees. `claude` is a family: Claude Code, Claude
   desktop and claude.ai all see and can pick up a handoff to "Claude".
 - **Opening is client side** (`cli/open.go`), because only a process on the
   Mac can start apps: `osascript` opens a Terminal tab
   (`cd <project> && codex '<prompt>'`; `agy -i` for Antigravity); `open -a`
-  for apps; prefilled `?q=` links for claude.ai and ChatGPT; the existing
-  link flow for Gemini. The project folder is the current repository, else a
+  for apps; prefilled `?q=` links for claude.ai and ChatGPT; Gemini web
+  opens with the notebook request on the clipboard. The project folder is the current repository, else a
   folder of that name under a named root, else home. `checkpoint: approve`
   never opens. Cloud chats (`/mcp`) cannot open anything, so they return a
   prefilled link to give the person where one exists.

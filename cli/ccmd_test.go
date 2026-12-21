@@ -143,10 +143,6 @@ func fakeAPI(t *testing.T) (*httptest.Server, *[]string) {
 			io.WriteString(w, `{"id":"hof_test","status":"open","from":{"agent":"claude-code"},"to":{"agent":"codex"},"project":"p","goal":"Ship v1"}`)
 		case r.URL.Path == "/v1/handoffs/hof_test/pickup":
 			io.WriteString(w, `{"id":"hof_test","status":"picked_up","from":{"agent":"claude-code","person":"alice"},"to":{"agent":"codex"},"project":"p","goal":"Ship v1","done_means":"tests pass","context":{"decisions":[{"what":"Go CLI","why":"startup"}],"constraints":[],"tried":[]},"artifacts":["work:/ccmd/README.md"],"open_questions":[]}`)
-		case r.Method == "POST" && r.URL.Path == "/v1/handoffs/hof_test/links":
-			io.WriteString(w, `{"handoff_id":"hof_test","agent":"gemini","path":"/h/tok","url":"https://ccmd.example.ts.net/h/tok","expires_at":"2026-12-22T13:00:00Z"}`)
-		case r.Method == "DELETE" && r.URL.Path == "/v1/handoffs/hof_test/links":
-			io.WriteString(w, `{"revoked":1}`)
 		case r.URL.Path == "/v1/memory" && r.Method == "GET":
 			io.WriteString(w, `[{"id":"mem_1","scope":"project","scope_name":"p","kind":"decision","text":"Postgres is the SSOT","refs":[]}]`)
 		default:
@@ -226,7 +222,7 @@ func TestMCP(t *testing.T) {
 		Result struct{ Tools []mcpTool } `json:"result"`
 	}
 	json.Unmarshal([]byte(lines[1]), &list)
-	if len(list.Result.Tools) != 7 {
+	if len(list.Result.Tools) != 6 {
 		t.Fatalf("tools: %s", lines[1])
 	}
 	if !strings.Contains(lines[2], "Ship v1") || strings.Contains(lines[2], "isError") {
@@ -373,37 +369,6 @@ func TestNoProjectOutsideRepo(t *testing.T) {
 	}
 }
 
-func TestPickupGeminiLink(t *testing.T) {
-	srv, seen := fakeAPI(t)
-	t.Setenv("CCMD_HOME", t.TempDir())
-	t.Setenv("CCMD_URL", srv.URL)
-	t.Setenv("CCMD_AGENT", "claude-code")
-	var copied, opened string
-	oldCopy, oldOpen := copyText, openURL
-	copyText = func(s string) error { copied = s; return nil }
-	openURL = func(u string) error { opened = u; return nil }
-	t.Cleanup(func() { copyText, openURL = oldCopy, oldOpen })
-
-	var out strings.Builder
-	if err := run([]string{"pickup", "hof_test", "--gemini"}, &out); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "https://ccmd.example.ts.net/h/tok") {
-		t.Fatalf("output: %s", out.String())
-	}
-	if !strings.Contains(copied, "https://ccmd.example.ts.net/h/tok") || opened != "https://gemini.google.com/app" {
-		t.Fatalf("copied %q, opened %q", copied, opened)
-	}
-	last := (*seen)[len(*seen)-1]
-	if !strings.Contains(last, `"agent":"gemini"`) {
-		t.Fatalf("link request: %s", last)
-	}
-	out.Reset()
-	if err := run([]string{"unlink", "hof_test"}, &out); err != nil || !strings.Contains(out.String(), "1 link") {
-		t.Fatalf("unlink: %v %s", err, out.String())
-	}
-}
-
 func TestSetupFindsAndConnects(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -479,6 +444,31 @@ func TestStartHooks(t *testing.T) {
 	run([]string{"disconnect", "codex"}, &out)
 	if _, err := os.Stat(hooks); err == nil {
 		t.Fatal("codex hooks.json should be gone when only ours was in it")
+	}
+}
+
+func TestGeminiNote(t *testing.T) {
+	var copied, page string
+	oldCopy, oldURL := copyText, openURL
+	copyText = func(s string) error { copied = s; return nil }
+	openURL = func(u string) error { page = u; return nil }
+	t.Cleanup(func() { copyText, openURL = oldCopy, oldURL })
+	t.Setenv("CCMD_NO_OPEN", "")
+
+	app := &App{}
+	msg := app.OpenAgent(&Handoff{ID: "hof_g", To: Party{Agent: "gemini"}, DeliveredTo: "CCMD handoffs"}, true)
+	if page != "https://gemini.google.com/app" || copied != "@Gemini Notebook pick up hof_g from CCMD handoffs" ||
+		!strings.Contains(msg, "Added to your Gemini Notebook") {
+		t.Fatalf("msg %q, page %q, copied %q", msg, page, copied)
+	}
+	page = ""
+	msg = app.OpenAgent(&Handoff{ID: "hof_h", To: Party{Agent: "gemini"}, DeliveryError: "not set up"}, true)
+	if page != "" || !strings.Contains(msg, "not set up") || !strings.Contains(msg, "ccmd notebook push hof_h") {
+		t.Fatalf("failed: %q", msg)
+	}
+	msg = app.OpenAgent(&Handoff{ID: "hof_i", To: Party{Agent: "gemini"}, Checkpoint: "approve"}, true)
+	if !strings.Contains(msg, "once approved") {
+		t.Fatalf("approve: %q", msg)
 	}
 }
 

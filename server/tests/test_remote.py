@@ -126,8 +126,7 @@ def test_full_flow_then_tools(pub):
     assert tok["token_type"] == "Bearer" and tok["expires_in"] == 3600
     access = tok["access_token"]
     tools = [t["name"] for t in rpc(pub, "tools/list", token=access).json()["result"]["tools"]]
-    assert set(tools) == {"handoff", "pickup", "handoff_link", "list_handoffs", "remember", "recall",
-                          "usage"}
+    assert set(tools) == {"handoff", "pickup", "list_handoffs", "remember", "recall", "usage"}
 
     res = call(pub, access, "remember", text="Cloud chats reach CCMD over /mcp", kind="decision",
                project="ccmd")
@@ -270,7 +269,7 @@ def test_public_mode_needs_sign_in_settings():
 def test_local_mode_has_no_oauth_and_open_mcp(client):
     assert client.get("/.well-known/oauth-authorization-server").status_code == 404
     r = rpc(client, "tools/list")
-    assert r.status_code == 200 and len(r.json()["result"]["tools"]) == 7
+    assert r.status_code == 200 and len(r.json()["result"]["tools"]) == 6
 
 
 def test_tool_names_match_the_cli():
