@@ -284,10 +284,10 @@ Made while building plan step 4. Change them here first.
   shares Postgres with the normal API, so local agents and the tunnel never
   share a port, and it has no static token, so the tunnel reaches `/mcp`
   only. `CCMD_REQUIRE_PUBLIC` makes it refuse to start without sign-in.
-- **Gemini web through the Gemini Notebook (21 Dec):** Gemini web cannot add
-  connectors in the UK and would not fetch a secret link from a `ts.net`
-  address (tried the same day in PR 6, removed). It does read the person's
-  Gemini Notebook notebooks. So when a handoff is addressed to `gemini` (on
+- **Gemini web through the Gemini Notebook (21 Dec):** handing off to Gemini
+  web did not work with secret links (PR 6, removed), because Google limits
+  which URLs Gemini can open. A better, if sadly Google-specific, option is
+  to use Gemini Notebook to give Gemini the handoff and its memory. So when a handoff is addressed to `gemini` (on
   create, or on approval when it waits for a human), the API adds its
   briefing as a Markdown source to one notebook, "CCMD handoffs"
   (`CCMD_GEMINI_NOTEBOOK`), found by title or created once, and marks the
