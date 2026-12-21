@@ -86,6 +86,7 @@ ccmd handoff --to codex --goal "Add --by week to ccmd usage" \
   --tried "date_trunc in Python | timezone bugs" \
   --artifact server/src/ccmd_api/usage.py --question "Weeks start Monday?"
 ccmd pickup                      # in the other agent: newest open handoff for it
+ccmd pickup --gemini             # Gemini web: a secret link to paste (docs/remote.md)
 ccmd remember --kind decision "Postgres is the source of truth for memory"
 ccmd recall postgres
 ccmd usage --since 7d --by model

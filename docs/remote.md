@@ -1,4 +1,4 @@
-# Cloud chats: claude.ai and ChatGPT
+# Cloud chats: claude.ai, ChatGPT and Gemini web
 
 Cloud chats (claude.ai on the web, in projects and on mobile, and ChatGPT)
 call MCP servers from their providers' servers, so they cannot reach
@@ -50,6 +50,9 @@ The agent is named after the app (`claude-ai`, `chatgpt`), and the person is
 
 ### 2. A Google OAuth client (for "Sign in with Google")
 
+Skip this step if you only want Gemini web links: without Google settings the
+public API serves links and nothing else.
+
 In the [Google Cloud console](https://console.cloud.google.com/), any project:
 
 1. **APIs & Services → OAuth consent screen**: user type *External*, app name
@@ -96,6 +99,33 @@ install it and turn it on in a chat. Availability depends on your plan.
 
 In cloud chats there is no project folder, so name the project: *"recall what
 we decided for ccmd"*, *"hand this to Codex for ccmd"*.
+
+## Gemini web: handoff links
+
+Gemini web cannot add custom connectors outside the US yet (Dec 2026), so it
+reads a handoff from a secret link instead. Only step 1 (Tailscale) and
+`CCMD_PUBLIC_URL` in `.env` are needed; restart with `make up` so the local
+API knows the address, then `make public` and `make tunnel`.
+
+```sh
+ccmd pickup hof_123 --gemini     # or without an id: the newest open one for gemini
+```
+
+It prints the link, copies a one-line prompt with it to the clipboard and
+opens gemini.google.com. Paste, send, and Gemini reads the briefing (goal,
+decisions, constraints, what was tried, open questions, project memory).
+Opening the link picks the handoff up as `gemini`.
+
+From Claude Code or Codex you can also say *"hand this to Gemini web"*: the
+agent calls `handoff` (to gemini) then `handoff_link`, and gives you the prompt.
+
+- A link opens one handoff only, works for 24 hours (`--ttl 1` to `168`) and
+  at most 20 times. `ccmd unlink hof_123` revokes it at once.
+- Anyone with the link can read that handoff while it is valid, and Gemini
+  (Google) sees its content. Person-scoped memory is never included.
+- To hand back, ask Gemini for a summary and pass it on with `ccmd handoff`.
+- When Google opens custom apps in the UK, add `https://<your address>/mcp`
+  in Gemini (Settings → Connected apps → Add a custom app) like claude.ai.
 
 ## Good to know
 

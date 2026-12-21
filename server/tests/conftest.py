@@ -30,7 +30,7 @@ def client(tmp_path):
         _ensure_db()
         with psycopg.connect(DB, connect_timeout=2) as conn:
             conn.execute(
-                "DROP TABLE IF EXISTS outbox, usage_events, memory_items, handoffs,"
+                "DROP TABLE IF EXISTS handoff_links, outbox, usage_events, memory_items, handoffs,"
                 " oauth_clients, oauth_pending, oauth_codes, oauth_tokens CASCADE"
             )
     except psycopg.OperationalError:

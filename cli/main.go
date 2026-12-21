@@ -23,6 +23,8 @@ Handoffs
                [--constraint "..."]... [--tried "what | result"]... [--artifact path]...
                [--question "..."]... [--notes "..."] [--checkpoint approve] [--file contract.json|-]
   ccmd pickup [id] [--peek] [--agent codex]    claim the newest handoff for you and print it
+  ccmd pickup [id] --gemini [--ttl 24]         secret link for Gemini web: copies a prompt, opens Gemini
+  ccmd unlink <id>                             revoke a handoff's links
   ccmd handoffs [--all] [--status open]        list handoffs
   ccmd approve <id> | ccmd cancel <id>
 
@@ -118,6 +120,16 @@ func run(args []string, out io.Writer) error {
 		return cmdPickup(app, args, out)
 	case "handoffs":
 		return cmdHandoffs(app, args, out)
+	case "unlink":
+		if len(args) != 1 {
+			return errors.New("usage: ccmd unlink <handoff id>")
+		}
+		n, err := app.RevokeLinks(args[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s: %d link(s) revoked\n", args[0], n)
+		return nil
 	case "approve", "cancel":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: ccmd %s <handoff id>", cmd)
@@ -233,6 +245,9 @@ func cmdHandoff(app *App, args []string, out io.Writer) error {
 func cmdPickup(app *App, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("pickup", flag.ContinueOnError)
 	peek := fs.Bool("peek", false, "show without claiming")
+	gemini := fs.Bool("gemini", false, "make a link for Gemini web, copy a prompt and open Gemini")
+	link := fs.Bool("link", false, "make a secret link for a chat with no connector (with --agent)")
+	ttl := fs.Int("ttl", 0, "link lifetime in hours (default 24, at most 168)")
 	fs.StringVar(&app.agent, "agent", app.agent, "who is picking up")
 	fs.StringVar(&app.project, "project", app.project, "project")
 	pos, err := parse(fs, args)
@@ -242,6 +257,28 @@ func cmdPickup(app *App, args []string, out io.Writer) error {
 	id := ""
 	if len(pos) > 0 {
 		id = pos[0]
+	}
+	if *gemini || *link {
+		agent := app.agent
+		if *gemini || !flagSet(fs, "agent") {
+			agent = "gemini" // the detected agent is whoever runs ccmd, not the chat
+		}
+		l, err := app.CreateLink(id, agent, *ttl)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(out, renderLink(l))
+		if !*gemini {
+			return nil
+		}
+		prompt := linkPrompt(l.URL)
+		if err := copyText(prompt); err != nil {
+			fmt.Fprintf(out, "\nPaste this into Gemini:\n%s\n", prompt)
+		} else {
+			fmt.Fprintln(out, "\nCopied a prompt with the link. Paste it into Gemini.")
+		}
+		_ = openURL("https://gemini.google.com/app")
+		return nil
 	}
 	text, err := app.Pickup(id, *peek)
 	if err != nil {

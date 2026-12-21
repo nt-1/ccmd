@@ -221,6 +221,72 @@ func (a *App) Pickup(id string, peek bool) (string, error) {
 	return note + a.renderBriefing(&h, mem, !peek), nil
 }
 
+// --- Links: for chats that cannot connect to CCMD (Gemini web) ---
+
+type Link struct {
+	HandoffID string    `json:"handoff_id"`
+	Agent     string    `json:"agent"`
+	Path      string    `json:"path"`
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+const noPublicURL = "no public address for links: set CCMD_PUBLIC_URL in .env, then `make up`, `make public` and `make tunnel` (docs/remote.md)"
+
+// CreateLink makes a secret link to a handoff that agent (default gemini)
+// opens to pick it up. Without an id, takes the newest open handoff for that
+// agent, in this project first.
+func (a *App) CreateLink(id, agent string, ttlHours int) (*Link, error) {
+	if agent == "" {
+		agent = "gemini"
+	}
+	if id == "" {
+		saved := a.agent
+		a.agent = agent
+		list, err := a.ListHandoffs("open", false, true)
+		if err == nil && len(list) == 0 {
+			list, err = a.ListHandoffs("open", true, true)
+		}
+		a.agent = saved
+		if err != nil {
+			return nil, err
+		}
+		if len(list) == 0 {
+			return nil, fmt.Errorf("no open handoff for %s", agent)
+		}
+		id = list[0].ID
+	}
+	body := map[string]any{"agent": agent}
+	if ttlHours > 0 {
+		body["ttl_hours"] = ttlHours
+	}
+	var l Link
+	if err := a.api.do("POST", "/v1/handoffs/"+id+"/links", nil, body, &l); err != nil {
+		return nil, err
+	}
+	if l.URL == "" {
+		return nil, errors.New(noPublicURL)
+	}
+	return &l, nil
+}
+
+func (a *App) RevokeLinks(id string) (int, error) {
+	var r struct {
+		Revoked int `json:"revoked"`
+	}
+	err := a.api.do("DELETE", "/v1/handoffs/"+id+"/links", nil, nil, &r)
+	return r.Revoked, err
+}
+
+func linkPrompt(url string) string {
+	return "Pick up this CCMD handoff and continue the work with me. Read it first: " + url
+}
+
+func renderLink(l *Link) string {
+	return fmt.Sprintf("Link for %s (%s), expires %s:\n%s\n",
+		l.HandoffID, l.Agent, l.ExpiresAt.Local().Format("2 Jan 15:04"), l.URL)
+}
+
 func (a *App) SimpleHandoffAction(id, action string) (*Handoff, error) {
 	var h Handoff
 	var body any = map[string]string{}

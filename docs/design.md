@@ -129,7 +129,8 @@ authenticated URL:
 - Local CLIs (Claude Code, Codex, Gemini CLI) can use the same endpoint or a
   local one.
 - Note (Dec 2026): Gemini web custom apps are US-only, personal accounts,
-  English. From the UK, Gemini CLI is the Gemini route for now.
+  English. Until they open in the UK, Gemini web reads handoffs through
+  **handoff links** (below); the `/mcp` endpoint plugs in unchanged once they do.
 
 ### Connecting tools: `ccmd connect`
 Integration must take one command.
@@ -282,7 +283,20 @@ Made while building plan step 4. Change them here first.
   it runs as a second container (`api-public`, port 8788, `make public`) that
   shares Postgres with the normal API, so local agents and the tunnel never
   share a port, and it has no static token, so the tunnel reaches `/mcp`
-  only. `CCMD_REQUIRE_PUBLIC` makes it refuse to start without sign-in.
+  only. `CCMD_REQUIRE_PUBLIC` makes it refuse to start without
+  `CCMD_PUBLIC_URL`; without Google settings it serves links only.
+- **Handoff links (Gemini web, 21 Dec):** for chats that cannot add a
+  connector. `ccmd pickup <id> --gemini` asks the API for a secret link
+  (`/h/<token>`), copies a one-line prompt with it and opens Gemini; the
+  person pastes it. Opening the link picks the handoff up (agent `gemini`)
+  and returns the briefing as plain text with project and shared memory, not
+  person memory. The token is 256 random bits stored hashed, expires (24 h by
+  default, at most 7 days), opens at most 20 times, and `ccmd unlink <id>`
+  revokes it. The public API serves links without sign-in, so it can run
+  with only the tunnel: without Google settings, OAuth and `/mcp` stay off.
+  Chosen over a Google Drive mirror (needs Drive write access, more code) and
+  copy-paste of the whole briefing. Gemini hands back by summarising; the
+  person passes that on with `ccmd handoff` (one way for now).
 - **Agent names for remote clients:** from the app's own name: `claude-ai`,
   `chatgpt`, `claude-code`, `gemini`, else a slug of the name.
 - **Ports:** every host port in `docker-compose.yml` is set from `.env`
