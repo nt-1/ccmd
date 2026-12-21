@@ -68,10 +68,14 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       CCMD_MEMORY_DIR: /memory
       CCMD_API_TOKEN: ${CCMD_API_TOKEN:-}
-      # Handoff links (`ccmd pickup --gemini`) point at the public address.
-      CCMD_LINK_URL: ${CCMD_PUBLIC_URL:-}
+      # Gemini web: handoffs to gemini go to a Gemini Notebook (docs/gemini.md),
+      # signed in with your gcloud application-default credentials (read-only).
+      CCMD_GOOGLE_CREDENTIALS: /gcloud/application_default_credentials.json
+      CCMD_GOOGLE_PROJECT: ${CCMD_GOOGLE_PROJECT:-}
+      CCMD_GEMINI_NOTEBOOK: ${CCMD_GEMINI_NOTEBOOK:-CCMD handoffs}
     volumes:
       - ${CCMD_MEMORY_DIR:-${HOME}/.ccmd/memory}:/memory
+      - ${HOME}/.config/gcloud:/gcloud:ro
     depends_on:
       postgres: {condition: service_healthy}
     healthcheck:
@@ -83,8 +87,7 @@ services:
   # Plan step 4b: the same API in public mode, for cloud chats (claude.ai,
   # ChatGPT). Only starts with `make public` (compose profile "public").
   # A tunnel (Tailscale Funnel) points at this port, never at the api above.
-  # It serves only handoff links (/h/), sign-in and /mcp: no CCMD_API_TOKEN,
-  # so REST stays closed.
+  # It serves only sign-in and /mcp: no CCMD_API_TOKEN, so REST stays closed.
   api-public:
     profiles: [public]
     build: ./server
@@ -92,16 +95,20 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-ccmd}:${POSTGRES_PASSWORD:-ccmd}@postgres:5432/${POSTGRES_DB:-ccmd}
       CCMD_MEMORY_DIR: /memory
-      # Refuse to start without CCMD_PUBLIC_URL. Without Google settings it
-      # serves handoff links only (/mcp and sign-in stay off).
+      # Refuse to start open: without CCMD_PUBLIC_URL and Google settings the
+      # API exits instead of serving without sign-in.
       CCMD_REQUIRE_PUBLIC: "1"
       CCMD_PUBLIC_URL: ${CCMD_PUBLIC_URL:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       CCMD_ALLOWED_EMAILS: ${CCMD_ALLOWED_EMAILS:-}
       CCMD_PERSON: ${CCMD_PERSON:-}
+      CCMD_GOOGLE_CREDENTIALS: /gcloud/application_default_credentials.json
+      CCMD_GOOGLE_PROJECT: ${CCMD_GOOGLE_PROJECT:-}
+      CCMD_GEMINI_NOTEBOOK: ${CCMD_GEMINI_NOTEBOOK:-CCMD handoffs}
     volumes:
       - ${CCMD_MEMORY_DIR:-${HOME}/.ccmd/memory}:/memory
+      - ${HOME}/.config/gcloud:/gcloud:ro
     depends_on:
       postgres: {condition: service_healthy}
     restart: unless-stopped

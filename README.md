@@ -40,38 +40,10 @@ app or config folder) and connects them all; `ccmd connect <name>` does one.
 | Codex CLI, Codex IDE extension, Codex in the ChatGPT desktop app | `codex` | yes (all three share `~/.codex/config.toml`) | yes |
 | Antigravity (`agy`, replaced Gemini CLI) | `antigravity` | yes | not yet |
 | claude.ai (web, projects, mobile), ChatGPT chat | custom connector, see [docs/remote.md](docs/remote.md) | yes, through `/mcp` with Google sign-in, via a tunnel | no |
-| Gemini on the web | nothing to connect | through private handoff links ([docs/remote.md](docs/remote.md)) | no |
+| Gemini on the web | one `gcloud` sign-in, see [docs/gemini.md](docs/gemini.md) | handoffs to Gemini, through your Gemini Notebook | no |
 
 Desktop apps have no project folder, so in them name the project when you ask
 ("pick up the ccmd handoff", "remember for ccmd that ...").
-
-### Port already in use?
-
-If `make up` fails with `port is already allocated`, something else on your
-machine uses that port (often a local Postgres on 5432). Set another host port
-in `.env`, then start again and re-run setup so the CLI and agents follow:
-
-```sh
-cp .env.example .env     # if you have not yet
-# edit .env, for example: CCMD_POSTGRES_PORT=5433
-make up && make setup
-```
-
-| Variable | Default | Service |
-|---|---|---|
-| `CCMD_API_PORT` | 8787 | CCMD API |
-| `CCMD_POSTGRES_PORT` | 5432 | Postgres |
-| `CCMD_KAFKA_PORT` | 9092 | Kafka |
-| `CCMD_OTLP_GRPC_PORT` | 4317 | OTel Collector, gRPC |
-| `CCMD_OTLP_HTTP_PORT` | 4318 | OTel Collector, HTTP |
-| `CCMD_SILVERBULLET_PORT` | 3000 | SilverBullet |
-
-Only the ports on your machine change; the services still talk to each other
-on their usual ports inside Docker. Every port listens on 127.0.0.1 only.
-`make` reads `.env`. Outside `make`, `ccmd` follows `CCMD_API_PORT` and the
-OTLP variables when they are set in your shell, and `ccmd use <url>` points
-it at any API. Re-running `make setup` after a port change updates
-what `ccmd connect` wrote earlier, and leaves settings you made yourself alone.
 
 ## Use it
 
@@ -102,7 +74,7 @@ ccmd handoff --to codex --goal "Add --by week to ccmd usage" \
 ccmd inbox                       # what is waiting for you
 ccmd pickup                      # newest open handoff for this agent (from a plain
                                  # terminal: the only one waiting, or pick from a list)
-ccmd pickup --gemini             # Gemini web: a secret link to paste (docs/remote.md)
+ccmd notebook                    # Gemini web: is the Gemini Notebook set up? (docs/gemini.md)
 ccmd remember --kind decision "Postgres is the source of truth for memory"
 ccmd recall postgres
 ccmd usage --since 7d --by model

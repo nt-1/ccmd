@@ -58,6 +58,9 @@ class Handoff(HandoffIn):
     approved_at: datetime | None = None
     picked_up_by: str | None = None
     picked_up_at: datetime | None = None
+    # Where CCMD put it for an agent that cannot connect (the Gemini Notebook).
+    delivered_to: str | None = None
+    delivery_error: str | None = None
 
     model_config = {"populate_by_name": True, "serialize_by_alias": True}
 
@@ -66,20 +69,6 @@ class PickupIn(BaseModel):
     agent: str
     person: str | None = None
     session: str | None = None
-
-
-class LinkIn(BaseModel):
-    """A secret link to one handoff, for chats with no CCMD connector."""
-    agent: str = "gemini"
-    ttl_hours: int = Field(24, ge=1, le=168)
-
-
-class Link(BaseModel):
-    handoff_id: str
-    agent: str
-    path: str
-    url: str | None = None  # None when no public address is configured
-    expires_at: datetime
 
 
 class ApproveIn(BaseModel):

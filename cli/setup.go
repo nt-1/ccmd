@@ -111,7 +111,7 @@ func cmdSetup(args []string, out io.Writer) error {
 	if webChats {
 		next = append(next,
 			"ChatGPT and claude.ai: they reach CCMD over the internet. Follow docs/remote.md once (a Tailscale tunnel and Google sign-in), then paste the /mcp address into each app's connector settings.",
-			"Gemini web: nothing to add. Say \"continue this in Gemini\" in any agent and CCMD opens Gemini with a private link (needs the same tunnel).")
+			"Gemini web: handoffs go to your Gemini Notebook. Follow docs/gemini.md once (one gcloud sign-in), then `ccmd notebook` checks it.")
 	}
 	if len(next) > 0 {
 		fmt.Fprintln(out, "\nLeft for you:")

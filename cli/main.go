@@ -26,8 +26,7 @@ Handoffs
                [--question "..."]... [--notes "..."] [--checkpoint approve] [--file contract.json|-]
   ccmd pickup [id] [--peek] [--agent codex]    claim the newest handoff for you and print it
   ccmd inbox [--all]                            handoffs waiting for you (agents run it on start)
-  ccmd pickup [id] --gemini [--ttl 24]         secret link for Gemini web: copies a prompt, opens Gemini
-  ccmd unlink <id>                             revoke a handoff's links
+  ccmd notebook [push <id>]                     Gemini web: check the Gemini Notebook, or resend a handoff
   ccmd handoffs [--all] [--status open]        list handoffs
   ccmd approve <id> | ccmd cancel <id>
 
@@ -133,22 +132,14 @@ func run(args []string, out io.Writer) error {
 	switch cmd {
 	case "inbox":
 		return cmdInbox(app, args, out)
+	case "notebook":
+		return cmdNotebook(app, args, out)
 	case "handoff":
 		return cmdHandoff(app, args, out)
 	case "pickup":
 		return cmdPickup(app, args, out)
 	case "handoffs":
 		return cmdHandoffs(app, args, out)
-	case "unlink":
-		if len(args) != 1 {
-			return errors.New("usage: ccmd unlink <handoff id>")
-		}
-		n, err := app.RevokeLinks(args[0])
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "%s: %d link(s) revoked\n", args[0], n)
-		return nil
 	case "approve", "cancel":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: ccmd %s <handoff id>", cmd)
@@ -262,9 +253,6 @@ func cmdHandoff(app *App, args []string, out io.Writer) error {
 func cmdPickup(app *App, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("pickup", flag.ContinueOnError)
 	peek := fs.Bool("peek", false, "show without claiming")
-	gemini := fs.Bool("gemini", false, "make a link for Gemini web, copy a prompt and open Gemini")
-	link := fs.Bool("link", false, "make a secret link for a chat with no connector (with --agent)")
-	ttl := fs.Int("ttl", 0, "link lifetime in hours (default 24, at most 168)")
 	fs.StringVar(&app.agent, "agent", app.agent, "who is picking up")
 	fs.StringVar(&app.project, "project", app.project, "project")
 	pos, err := parse(fs, args)
@@ -274,28 +262,6 @@ func cmdPickup(app *App, args []string, out io.Writer) error {
 	id := ""
 	if len(pos) > 0 {
 		id = pos[0]
-	}
-	if *gemini || *link {
-		agent := app.agent
-		if *gemini || !flagSet(fs, "agent") {
-			agent = "gemini" // the detected agent is whoever runs ccmd, not the chat
-		}
-		l, err := app.CreateLink(id, agent, *ttl)
-		if err != nil {
-			return err
-		}
-		fmt.Fprint(out, renderLink(l))
-		if !*gemini {
-			return nil
-		}
-		prompt := linkPrompt(l.URL)
-		if err := copyText(prompt); err != nil {
-			fmt.Fprintf(out, "\nPaste this into Gemini:\n%s\n", prompt)
-		} else {
-			fmt.Fprintln(out, "\nCopied a prompt with the link. Paste it into Gemini.")
-		}
-		_ = openURL("https://gemini.google.com/app")
-		return nil
 	}
 	text, err := app.Pickup(id, *peek)
 	var several *ErrSeveral
@@ -580,4 +546,28 @@ func cmdRoot(args []string, out io.Writer) error {
 		return cfg.save()
 	}
 	return fmt.Errorf("unknown root command %q", args[0])
+}
+
+// cmdNotebook checks the Gemini Notebook, or sends a handoff to it again.
+func cmdNotebook(app *App, args []string, out io.Writer) error {
+	if len(args) == 2 && args[0] == "push" {
+		h, err := app.PushToNotebook(args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, geminiNote(h, false))
+		return nil
+	}
+	if len(args) != 0 {
+		return errors.New("usage: ccmd notebook [push <handoff id>]")
+	}
+	s, err := app.NotebookStatus()
+	if err != nil {
+		return err
+	}
+	if !s.OK {
+		return fmt.Errorf("Gemini Notebook %q: %s", s.Notebook, s.Error)
+	}
+	fmt.Fprintf(out, "Gemini Notebook %q is ready: handoffs to Gemini go there.\n", s.Notebook)
+	return nil
 }

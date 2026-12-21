@@ -84,18 +84,6 @@ var mcpTools = []mcpTool{
 		}),
 	},
 	{
-		Name: "handoff_link",
-		Description: "Make a secret link to a handoff for a chat that cannot connect to CCMD (Gemini web). " +
-			"The user pastes it into that chat; opening it picks the handoff up. Expires in 24 hours by " +
-			"default. Without an id, takes the newest open handoff for that agent.",
-		InputSchema: obj(map[string]any{
-			"id":        str("Handoff id (hof_...), optional"),
-			"agent":     str("Who will open it. Default gemini"),
-			"ttl_hours": map[string]any{"type": "integer", "description": "Hours before it expires, 1 to 168"},
-			"project":   str("Project name, optional"),
-		}),
-	},
-	{
 		Name:        "list_handoffs",
 		Description: "List handoffs for this project (or every project).",
 		InputSchema: obj(map[string]any{
@@ -257,24 +245,6 @@ func callTool(app *App, name string, raw json.RawMessage) (string, error) {
 			app.project = a.Project
 		}
 		return app.Pickup(a.ID, a.Peek)
-	case "handoff_link":
-		var a struct {
-			ID       string `json:"id"`
-			Agent    string `json:"agent"`
-			TTLHours int    `json:"ttl_hours"`
-			Project  string `json:"project"`
-		}
-		if err := json.Unmarshal(raw, &a); err != nil {
-			return "", err
-		}
-		if a.Project != "" {
-			app.project = a.Project
-		}
-		l, err := app.CreateLink(a.ID, a.Agent, a.TTLHours)
-		if err != nil {
-			return "", err
-		}
-		return renderLink(l) + "\nTell the user to paste this into " + l.Agent + ":\n" + linkPrompt(l.URL), nil
 	case "list_handoffs":
 		var a struct {
 			Status      string `json:"status"`

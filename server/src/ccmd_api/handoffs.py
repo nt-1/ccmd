@@ -31,6 +31,8 @@ def _row_to_handoff(r: dict) -> Handoff:
         approved_at=r["approved_at"],
         picked_up_by=r["picked_up_by"],
         picked_up_at=r["picked_up_at"],
+        delivered_to=r.get("delivered_to"),
+        delivery_error=r.get("delivery_error"),
     )
 
 
@@ -60,7 +62,18 @@ async def create_handoff(body: HandoffIn, request: Request) -> Handoff:
         h = _row_to_handoff(await cur.fetchone())
         await _publish(request, conn, h, "created")
     request.app.state.mirror.write_handoff(h)
-    return h
+    return await _deliver(request, h)
+
+
+async def _deliver(request: Request, h: Handoff) -> Handoff:
+    """Hand it to an agent that cannot connect (Gemini web), when ready."""
+    if h.to.agent != "gemini" or h.status != "open":
+        return h
+    if h.checkpoint == "approve" and not h.approved_at:
+        return h
+    from .gemini import deliver  # imports this module
+
+    return await deliver(request, h)
 
 
 @router.get("", response_model=list[Handoff])
@@ -118,7 +131,7 @@ async def approve_handoff(hid: str, body: ApproveIn, request: Request) -> Handof
         h = _row_to_handoff(r)
         await _publish(request, conn, h, "approved")
     request.app.state.mirror.write_handoff(h)
-    return h
+    return await _deliver(request, h)
 
 
 @router.post("/{hid}/pickup", response_model=Handoff)

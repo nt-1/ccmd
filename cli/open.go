@@ -16,7 +16,8 @@ import (
 //     pickup request already typed in;
 //   - desktop apps open with the request on the clipboard;
 //   - claude.ai and ChatGPT open with the request typed in;
-//   - Gemini web gets a secret link (see links.go).
+//   - Gemini web: the handoff is already in the Gemini Notebook (the API
+//     adds it); Gemini opens with the request on the clipboard.
 // The start hook (`ccmd inbox --hook`) is the safety net when the agent was
 // already open or is opened later by hand.
 
@@ -80,6 +81,9 @@ func (a *App) projectDir(project string) string {
 // CCMD_NO_OPEN=1) and says what happened, in a sentence for the person. It
 // never fails: the fallback is to tell them what to say in the other agent.
 func (a *App) OpenAgent(h *Handoff, open bool) string {
+	if h.To.Agent == "gemini" {
+		return geminiNote(h, open && os.Getenv("CCMD_NO_OPEN") != "1")
+	}
 	manual := `In the other agent, say "continue" (or run ` + "`ccmd pickup " + h.ID + "`" + `).`
 	if h.Checkpoint == "approve" {
 		return "It waits for approval first: `ccmd approve " + h.ID + "`. Then, " + lowerFirst(manual)
@@ -143,18 +147,6 @@ func (a *App) OpenAgent(h *Handoff, open bool) string {
 			return fmt.Sprintf("Opened %s with the request typed in; press Enter there.", names[to])
 		}
 	}
-	if to == "gemini" {
-		l, err := a.CreateLink(h.ID, "gemini", 0)
-		if err != nil {
-			return "Could not make a Gemini link: " + err.Error()
-		}
-		p := linkPrompt(l.URL)
-		_ = openURL("https://gemini.google.com/app")
-		if copyText(p) == nil {
-			return "Opened Gemini. A prompt with a secret link is on the clipboard: paste it there."
-		}
-		return "Opened Gemini. Paste this there:\n" + p
-	}
 	return manual
 }
 
@@ -163,4 +155,23 @@ func lowerFirst(s string) string {
 		return s
 	}
 	return strings.ToLower(s[:1]) + s[1:]
+}
+
+// geminiNote says where a handoff for Gemini web is and how to pick it up.
+func geminiNote(h *Handoff, open bool) string {
+	if h.DeliveredTo == "" {
+		if h.Checkpoint == "approve" && h.DeliveryError == "" {
+			return "It goes to your Gemini Notebook once approved: ccmd approve " + h.ID
+		}
+		return "Not added to your Gemini Notebook: " + h.DeliveryError +
+			"\nOnce fixed: ccmd notebook push " + h.ID
+	}
+	p := geminiPrompt(h)
+	if open {
+		_ = openURL("https://gemini.google.com/app")
+		if copyText(p) == nil {
+			return fmt.Sprintf("Added to your Gemini Notebook %q and opened Gemini. The request is on the clipboard: paste it (check Gemini Notebook is selected).", h.DeliveredTo)
+		}
+	}
+	return fmt.Sprintf("Added to your Gemini Notebook %q. In Gemini web, say: %s", h.DeliveredTo, p)
 }
