@@ -25,9 +25,9 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 from starlette.types import Receive, Scope, Send
 
-from . import __version__, handoffs, memory, usage
+from . import __version__, handoffs, links, memory, usage
 from .config import Settings
-from .models import Handoff, HandoffIn, MemoryIn, MemoryItem, PickupIn, UsageRow
+from .models import Handoff, HandoffIn, Link, LinkIn, MemoryIn, MemoryItem, PickupIn, UsageRow
 
 # Set by the auth middleware for each /mcp request.
 caller: contextvars.ContextVar[tuple[str, str | None]] = contextvars.ContextVar(
@@ -43,7 +43,8 @@ INSTRUCTIONS = (
     "CCMD is the user's shared memory and handoff hub for all their AI agents "
     "(Claude Code, Codex, Gemini, claude.ai, ChatGPT). Use recall before asking the "
     "user something another agent may already know; remember durable decisions; "
-    "handoff to pass work to another agent with full context; pickup to continue one. "
+    "handoff to pass work to another agent with full context; pickup to continue one; "
+    "handoff_link to give a handoff to Gemini web, which cannot connect to CCMD. "
     "You have no project folder, so name the project (ask the user if unsure)."
 )
 
@@ -142,6 +143,29 @@ def build(app: FastAPI, settings: Settings) -> tuple[MCPServer, StreamableHTTPSe
             raise _fail(e) from e
         return note + render_briefing(h, mem, claimed=not peek, agent=agent)
 
+    @mcp.tool(structured_output=False, description=(
+        "Make a secret link to a handoff for a chat that cannot connect to CCMD (Gemini web). "
+        "The user pastes it into that chat; opening it picks the handoff up. Expires in 24 "
+        "hours by default. Without an id, takes the newest open handoff for that agent."))
+    async def handoff_link(
+        id: Annotated[str, Field(description="Handoff id (hof_...), optional")] = "",
+        agent: Annotated[str, Field(description="Who will open it. Default gemini")] = "gemini",
+        ttl_hours: Annotated[int, Field(description="Hours before it expires, 1 to 168")] = 24,
+        project: Annotated[str, Field(description="Project name, optional")] = "",
+    ) -> str:
+        agent = agent or "gemini"
+        try:
+            if not id:
+                found = await handoffs.list_handoffs(
+                    req, status="open", project=project or None, to=agent, limit=1)
+                if not found:
+                    raise ToolError(f"no open handoff for {agent}")
+                id = found[0].id
+            link = await links.create_link(id, LinkIn(agent=agent, ttl_hours=ttl_hours), req)
+        except HTTPException as e:
+            raise _fail(e) from e
+        return render_link(link)
+
     @mcp.tool(structured_output=False, description="List handoffs for a project (or every project).")
     async def list_handoffs(
         status: Literal["open", "picked_up", "cancelled"] | None = None,
@@ -238,7 +262,21 @@ def _local(dt: datetime | None) -> str:
     return dt.astimezone(timezone.utc).strftime("%-d %b %H:%M UTC") if dt else ""
 
 
-def render_briefing(h: Handoff, mem: list[MemoryItem], claimed: bool, agent: str) -> str:
+def link_prompt(url: str) -> str:
+    return f"Pick up this CCMD handoff and continue the work with me. Read it first: {url}"
+
+
+def render_link(link: Link) -> str:
+    if not link.url:
+        return ("No public address for links: set CCMD_PUBLIC_URL and start the public API "
+                "and tunnel (docs/remote.md).")
+    return (f"Link for {link.handoff_id} ({link.agent}), expires {_local(link.expires_at)}:\n"
+            f"{link.url}\n\nTell the user to paste this into {link.agent}:\n"
+            f"{link_prompt(link.url)}")
+
+
+def render_briefing(h: Handoff, mem: list[MemoryItem], claimed: bool, agent: str,
+                    via_link: bool = False) -> str:
     out: list[str] = [f"# Handoff {h.id}\n\n"]
     head = f"From **{h.from_.agent}**"
     if h.from_.person:
@@ -273,6 +311,13 @@ def render_briefing(h: Handoff, mem: list[MemoryItem], claimed: bool, agent: str
             refs = "".join(f" ({r})" for r in m.refs)
             out.append(f"- [{m.kind}] {m.text}{refs} `{m.id}`\n")
     out.append("\n---\n")
+    if via_link:
+        out.append(
+            f"You ({agent}) have picked this up through a CCMD link and have no CCMD tools. "
+            "Continue the work with the user. When it is done or needs to go back, end with a "
+            "short summary (goal, what you did, decisions and why, open questions) that the "
+            f"user can pass on with `ccmd handoff --to {h.from_.agent}`.\n")
+        return "".join(out)
     out.append(f"You ({agent}) have picked this up. " if claimed else "Peek only: not picked up. ")
     out.append("Save new decisions with the `remember` tool (kind decision). ")
     out.append(f"To hand back, use the `handoff` tool with to={h.from_.agent}.\n")

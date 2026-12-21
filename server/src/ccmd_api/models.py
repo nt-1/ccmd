@@ -68,6 +68,20 @@ class PickupIn(BaseModel):
     session: str | None = None
 
 
+class LinkIn(BaseModel):
+    """A secret link to one handoff, for chats with no CCMD connector."""
+    agent: str = "gemini"
+    ttl_hours: int = Field(24, ge=1, le=168)
+
+
+class Link(BaseModel):
+    handoff_id: str
+    agent: str
+    path: str
+    url: str | None = None  # None when no public address is configured
+    expires_at: datetime
+
+
 class ApproveIn(BaseModel):
     person: str
 

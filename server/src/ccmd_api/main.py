@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.routing import Route
 
-from . import __version__, handoffs, memory, oauth, remote_mcp, usage
+from . import __version__, handoffs, links, memory, oauth, remote_mcp, usage
 from .config import Settings
 from .db import apply_schema, make_pool
 from .mirror import Mirror
@@ -54,6 +54,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def auth(request: Request, call_next):
         path = request.url.path
+        if path.startswith("/h/"):
+            # Handoff links carry their own secret; see links.py.
+            return await call_next(request)
         sent = request.headers.get("authorization", "")
         sent = sent[7:].strip() if sent[:7].lower() == "bearer " else ""
         static_ok = bool(settings.api_token) and hmac.compare_digest(sent, settings.api_token)
@@ -65,10 +68,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return JSONResponse({"detail": "missing or bad bearer token"}, status_code=401)
             return await call_next(request)
         # Public (reachable from the internet): sign-in pages are open, /mcp
-        # takes OAuth tokens, everything else needs the static token.
-        if path == "/healthz" or path.startswith(("/oauth/", "/.well-known/")):
+        # takes OAuth tokens, everything else needs the static token. Without
+        # Google settings there is no sign-in: only links and /healthz.
+        if path.startswith(("/oauth/", "/.well-known/")):
+            if not settings.oauth:
+                return JSONResponse({"detail": "not found"}, status_code=404)
             return await call_next(request)
-        if path == "/mcp":
+        if path == "/healthz":
+            return await call_next(request)
+        if path == "/mcp" and settings.oauth:
             ident = await oauth.verify_access_token(request, sent) if sent else None
             if ident:
                 token = remote_mcp.caller.set((ident.agent, ident.email))
@@ -87,6 +95,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def healthz() -> dict:
         return {"ok": True, "version": __version__}
 
+    app.include_router(links.router)  # before handoffs: /{hid}/links
+    app.include_router(links.public_router)
     app.include_router(handoffs.router)
     app.include_router(memory.router)
     app.include_router(usage.router)

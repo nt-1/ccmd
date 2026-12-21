@@ -68,6 +68,8 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       CCMD_MEMORY_DIR: /memory
       CCMD_API_TOKEN: ${CCMD_API_TOKEN:-}
+      # Handoff links (`ccmd pickup --gemini`) point at the public address.
+      CCMD_LINK_URL: ${CCMD_PUBLIC_URL:-}
     volumes:
       - ${CCMD_MEMORY_DIR:-${HOME}/.ccmd/memory}:/memory
     depends_on:
@@ -81,7 +83,8 @@ services:
   # Plan step 4b: the same API in public mode, for cloud chats (claude.ai,
   # ChatGPT). Only starts with `make public` (compose profile "public").
   # A tunnel (Tailscale Funnel) points at this port, never at the api above.
-  # It serves only sign-in and /mcp: no CCMD_API_TOKEN, so REST stays closed.
+  # It serves only handoff links (/h/), sign-in and /mcp: no CCMD_API_TOKEN,
+  # so REST stays closed.
   api-public:
     profiles: [public]
     build: ./server
@@ -89,8 +92,8 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-ccmd}:${POSTGRES_PASSWORD:-ccmd}@postgres:5432/${POSTGRES_DB:-ccmd}
       CCMD_MEMORY_DIR: /memory
-      # Refuse to start open: without CCMD_PUBLIC_URL and Google settings the
-      # API exits instead of serving without sign-in.
+      # Refuse to start without CCMD_PUBLIC_URL. Without Google settings it
+      # serves handoff links only (/mcp and sign-in stay off).
       CCMD_REQUIRE_PUBLIC: "1"
       CCMD_PUBLIC_URL: ${CCMD_PUBLIC_URL:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

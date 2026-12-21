@@ -35,10 +35,22 @@ class Settings:
     person: str | None = None
     # Set on a deployment that is reachable from outside: start only in public mode.
     require_public: bool = False
+    # Base of handoff links (/h/...) for chats without connectors (Gemini web).
+    # Defaults to CCMD_PUBLIC_URL; the local API sets it to the same address.
+    link_url: str | None = None
 
     @property
     def public(self) -> bool:
         return bool(self.public_url)
+
+    @property
+    def oauth(self) -> bool:
+        """Google sign-in for /mcp. Public mode can run without it: links only."""
+        return self.public and bool(self.google_client_id or self.google_client_secret)
+
+    @property
+    def link_base(self) -> str | None:
+        return self.link_url or self.public_url
 
     def check(self) -> None:
         """Refuse to start in public mode without what sign-in needs."""
@@ -48,13 +60,15 @@ class Settings:
             return
         if not self.public_url.startswith("https://"):
             raise RuntimeError("CCMD_PUBLIC_URL must start with https://")
+        if not self.oauth:
+            return  # no sign-in: only /h/ links and /healthz are open
         missing = [n for n, v in [
             ("GOOGLE_CLIENT_ID", self.google_client_id),
             ("GOOGLE_CLIENT_SECRET", self.google_client_secret),
             ("CCMD_ALLOWED_EMAILS", self.allowed_emails),
         ] if not v]
         if missing:
-            raise RuntimeError("public mode (CCMD_PUBLIC_URL) needs " + ", ".join(missing))
+            raise RuntimeError("Google sign-in in public mode needs " + ", ".join(missing))
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -74,4 +88,5 @@ class Settings:
             ),
             person=os.environ.get("CCMD_PERSON") or None,
             require_public=os.environ.get("CCMD_REQUIRE_PUBLIC", "") not in ("", "0", "false"),
+            link_url=(os.environ.get("CCMD_LINK_URL") or "").rstrip("/") or None,
         )

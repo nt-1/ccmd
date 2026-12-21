@@ -27,6 +27,8 @@ or the ` + "`ccmd`" + ` command if the tools are not available.
 - When the user asks to hand work to another agent, or you must stop mid-task, call ` + "`handoff`" + `
   with: goal, done_means, decisions and why, constraints, what was tried, artifacts (absolute
   paths, branches, PRs) and open questions. Write it so nobody has to re-explain anything.
+- To hand work to Gemini web (no CCMD connector there), call ` + "`handoff`" + ` with to=gemini, then
+  ` + "`handoff_link`" + ` and give the user the prompt it returns to paste into Gemini.
 - Save durable decisions and facts with ` + "`remember`" + `. Use ` + "`recall`" + ` before asking the user
   something they may already have told another agent.`
 
