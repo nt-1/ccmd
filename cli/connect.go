@@ -22,13 +22,14 @@ import (
 const instructions = `## CCMD (shared memory and handoffs between agents)
 This machine runs CCMD. Use its MCP tools (` + "`handoff`, `pickup`, `remember`, `recall`, `usage`" + `),
 or the ` + "`ccmd`" + ` command if the tools are not available.
-- When the user says "pick up" or names a handoff (hof_...), call ` + "`pickup`" + ` first and follow
-  the briefing. Do not reopen its decisions without a reason.
-- When the user asks to hand work to another agent, or you must stop mid-task, call ` + "`handoff`" + `
-  with: goal, done_means, decisions and why, constraints, what was tried, artifacts (absolute
-  paths, branches, PRs) and open questions. Write it so nobody has to re-explain anything.
-- To hand work to Gemini web (no CCMD connector there), call ` + "`handoff`" + ` with to=gemini, then
-  ` + "`handoff_link`" + ` and give the user the prompt it returns to paste into Gemini.
+- "Continue this in <agent>" (or "hand this to <agent>"): call ` + "`handoff`" + ` yourself with to=<agent>
+  in plain words (Claude, Claude Code, Claude desktop, Codex, ChatGPT, Antigravity, Gemini) and the
+  full contract: goal, done_means, decisions and why, constraints, what was tried, artifacts (absolute
+  paths, branches, PRs) and open questions. Never ask the user to fill it in. CCMD then opens that
+  agent for the user; tell them what it says.
+- "Continue", "pick up" or a handoff id (hof_...): call ` + "`pickup`" + ` first and follow the briefing.
+  Do not reopen its decisions without a reason. If CCMD tells you at the start that a handoff is
+  waiting, mention it in one line and ask whether to continue it.
 - Save durable decisions and facts with ` + "`remember`" + `. Use ` + "`recall`" + ` before asking the user
   something they may already have told another agent.`
 
@@ -48,6 +49,21 @@ type connector struct {
 	exe    string
 }
 
+// agentTargets are the agents `ccmd connect` knows, in the order it wires them.
+var agentTargets = []string{"claude", "claude-desktop", "codex", "antigravity"}
+
+func targetName(t string) string {
+	switch strings.ToLower(t) {
+	case "desktop", "claude-app":
+		return "claude-desktop"
+	case "claude-code", "claudecode":
+		return "claude"
+	case "agy", "antigravity-cli":
+		return "antigravity"
+	}
+	return strings.ToLower(t)
+}
+
 func cmdConnect(args []string, out io.Writer, connect bool) error {
 	name := "connect"
 	if !connect {
@@ -61,36 +77,57 @@ func cmdConnect(args []string, out io.Writer, connect bool) error {
 	}
 	target := "all"
 	if len(pos) > 0 {
-		target = pos[0]
+		target = targetName(pos[0])
 	}
-	if target == "desktop" {
-		target = "claude-desktop"
+	var targets []string
+	home, _ := os.UserHomeDir()
+	for _, t := range agentTargets {
+		switch {
+		case target == t:
+			targets = append(targets, t)
+		case target == "all" && (t == "claude" || t == "codex" || findAgent(home, t).Found):
+			// Claude Code and Codex are always wired (their config may come
+			// later); apps only when they are on this machine.
+			targets = append(targets, t)
+		}
 	}
-	targets := []string{"claude", "claude-desktop", "codex"}
-	known := target == "all"
-	for _, t := range targets {
-		known = known || t == target
+	if len(targets) == 0 {
+		return fmt.Errorf("unknown agent %q: claude, claude-desktop, codex, antigravity or all", target)
 	}
-	if !known {
-		return fmt.Errorf("unknown agent %q: claude, claude-desktop, codex or all (Gemini comes later)", target)
+	if err := connectAgents(targets, connect, *dry, out); err != nil {
+		return err
 	}
+	if connect {
+		fmt.Fprintln(out, "\nDone. Restart running agents so they load CCMD. Check with: ccmd doctor")
+		for _, t := range targets {
+			if t == "codex" {
+				fmt.Fprintln(out, "Codex asks once to trust ccmd's start hook: type /hooks in Codex and trust it.")
+			}
+		}
+	}
+	return nil
+}
+
+func newConnector(dry bool, out io.Writer) (*connector, error) {
 	home, _ := os.UserHomeDir()
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if p, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = p
 	}
-	c := &connector{dryRun: *dry, out: out, home: home, exe: exe}
+	return &connector{dryRun: dry, out: out, home: home, exe: exe}, nil
+}
+
+// connectAgents wires (or unwires) each named agent.
+func connectAgents(targets []string, connect, dry bool, out io.Writer) error {
+	c, err := newConnector(dry, out)
+	if err != nil {
+		return err
+	}
 	var errs []error
 	for _, t := range targets {
-		if target != "all" && target != t {
-			continue
-		}
-		if t == "claude-desktop" && target == "all" && !claudeDesktopInstalled(home) {
-			continue
-		}
 		var err error
 		switch {
 		case t == "claude" && connect:
@@ -101,15 +138,14 @@ func cmdConnect(args []string, out io.Writer, connect bool) error {
 			err = c.claudeDesktop(connect)
 		case t == "codex" && connect:
 			err = c.connectCodex()
-		default:
+		case t == "codex":
 			err = c.disconnectCodex()
+		case t == "antigravity":
+			err = c.antigravity(connect)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", t, err))
 		}
-	}
-	if connect && len(errs) == 0 {
-		fmt.Fprintln(out, "\nDone. Restart running agents so they load CCMD. Check with: ccmd doctor")
 	}
 	return errors.Join(errs...)
 }
@@ -229,7 +265,7 @@ func (c *connector) disconnectClaude() error {
 }
 
 // claudeSettings adds or removes the telemetry variables in the "env" map of
-// ~/.claude/settings.json, leaving every other setting alone.
+// ~/.claude/settings.json and the start hook, leaving every other setting alone.
 func (c *connector) claudeSettings(on bool) error {
 	path := filepath.Join(c.home, ".claude", "settings.json")
 	doc, err := readOrEmpty(path)
@@ -284,7 +320,8 @@ func (c *connector) claudeSettings(on bool) error {
 			_ = os.WriteFile(ledgerPath, data, 0o600)
 		}
 	}
-	if !changed {
+	hookChanged := c.setStartHook(settings, "claude-code", on)
+	if !changed && !hookChanged {
 		return nil
 	}
 	if len(env) == 0 {
@@ -293,7 +330,12 @@ func (c *connector) claudeSettings(on bool) error {
 		settings["env"] = env
 	}
 	data, _ := json.MarshalIndent(settings, "", "  ")
-	c.say("  telemetry: %s (env)", path)
+	if changed {
+		c.say("  telemetry: %s (env)", path)
+	}
+	if hookChanged {
+		c.say("  start hook: %s (hooks.SessionStart)", path)
+	}
 	return c.writeFile(path, string(data)+"\n")
 }
 
@@ -322,15 +364,24 @@ func claudeDesktopInstalled(home string) bool {
 
 func (c *connector) claudeDesktop(on bool) error {
 	c.say("Claude Desktop")
-	path := claudeDesktopConfig(c.home)
+	changed, err := c.setMCPServer(claudeDesktopConfig(c.home), "claude-desktop", on)
+	if changed && on {
+		c.say("  usage: not tracked (Claude Desktop sends no telemetry)")
+	}
+	return err
+}
+
+// setMCPServer adds or removes "ccmd" in the mcpServers map of a JSON config
+// (Claude Desktop, Antigravity), leaving every other server alone.
+func (c *connector) setMCPServer(path, agent string, on bool) (bool, error) {
 	doc, err := readOrEmpty(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	cfg := map[string]any{}
 	if strings.TrimSpace(doc) != "" {
 		if err := json.Unmarshal([]byte(doc), &cfg); err != nil {
-			return fmt.Errorf("%s is not valid JSON; fix it first: %w", path, err)
+			return false, fmt.Errorf("%s is not valid JSON; fix it first: %w", path, err)
 		}
 	}
 	servers, _ := cfg["mcpServers"].(map[string]any)
@@ -341,11 +392,11 @@ func (c *connector) claudeDesktop(on bool) error {
 		servers["ccmd"] = map[string]any{
 			"command": c.exe,
 			"args":    []string{"mcp"},
-			"env":     map[string]string{"CCMD_AGENT": "claude-desktop"},
+			"env":     map[string]string{"CCMD_AGENT": agent},
 		}
 	} else {
 		if _, ok := servers["ccmd"]; !ok {
-			return nil
+			return false, nil
 		}
 		delete(servers, "ccmd")
 	}
@@ -357,13 +408,141 @@ func (c *connector) claudeDesktop(on bool) error {
 	data, _ := json.MarshalIndent(cfg, "", "  ")
 	next := string(data) + "\n"
 	if next == doc {
-		return nil
+		return false, nil
 	}
 	c.say("  MCP server: %s", path)
-	if on {
-		c.say("  usage: not tracked (Claude Desktop sends no telemetry)")
+	return true, c.writeFile(path, next)
+}
+
+// --- Antigravity (replaced Gemini CLI in Dec 2026; command `agy`) ---
+//
+// MCP servers live in ~/.gemini/config/mcp_config.json and global rules in
+// ~/.gemini/AGENTS.md. No telemetry hook-up yet, so no usage.
+
+func antigravityMCPConfig(home string) string {
+	return filepath.Join(home, ".gemini", "config", "mcp_config.json")
+}
+
+func (c *connector) antigravity(on bool) error {
+	c.say("Antigravity")
+	changed, err := c.setMCPServer(antigravityMCPConfig(c.home), "antigravity", on)
+	if err != nil {
+		return err
 	}
-	return c.writeFile(path, next)
+	if changed && on {
+		c.say("  usage: not tracked yet")
+	}
+	return c.setInstructions(filepath.Join(c.home, ".gemini", "AGENTS.md"), on)
+}
+
+// --- Start hooks: "a handoff is waiting for you" when a session starts ---
+//
+// Claude Code (settings.json) and Codex (hooks.json) share the same shape:
+// {"hooks": {"SessionStart": [{"matcher": ..., "hooks": [{"type": "command", ...}]}]}}.
+// Ours is the group whose command runs `inbox --hook`.
+
+const hookMarker = " inbox --hook"
+
+func (c *connector) hookCommand(agent string) string {
+	return shellQuote(c.exe) + hookMarker + " --agent " + agent
+}
+
+// setStartHook adds or removes our SessionStart hook in a parsed settings map
+// and reports whether it changed anything.
+func (c *connector) setStartHook(settings map[string]any, agent string, on bool) bool {
+	hooks, _ := settings["hooks"].(map[string]any)
+	if hooks == nil {
+		hooks = map[string]any{}
+	}
+	groups, _ := hooks["SessionStart"].([]any)
+	var kept []any
+	found := false
+	for _, g := range groups {
+		if isOurHook(g) {
+			found = true
+			continue
+		}
+		kept = append(kept, g)
+	}
+	if on {
+		kept = append(kept, map[string]any{
+			"matcher": "startup|clear",
+			"hooks": []any{map[string]any{
+				"type": "command", "command": c.hookCommand(agent), "timeout": 5,
+			}},
+		})
+	}
+	if !on && !found {
+		return false
+	}
+	before, _ := json.Marshal(groups)
+	if len(kept) == 0 {
+		delete(hooks, "SessionStart")
+	} else {
+		hooks["SessionStart"] = kept
+	}
+	if len(hooks) == 0 {
+		delete(settings, "hooks")
+	} else {
+		settings["hooks"] = hooks
+	}
+	after, _ := json.Marshal(kept)
+	return string(before) != string(after)
+}
+
+func isOurHook(group any) bool {
+	g, _ := group.(map[string]any)
+	hs, _ := g["hooks"].([]any)
+	for _, h := range hs {
+		m, _ := h.(map[string]any)
+		if cmd, _ := m["command"].(string); strings.Contains(cmd, hookMarker) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasStartHook(path string) bool {
+	d, _ := readOrEmpty(path)
+	return strings.Contains(d, hookMarker)
+}
+
+// codexHooks adds or removes the start hook in ~/.codex/hooks.json.
+func (c *connector) codexHooks(on bool) error {
+	path := filepath.Join(c.home, ".codex", "hooks.json")
+	doc, err := readOrEmpty(path)
+	if err != nil {
+		return err
+	}
+	settings := map[string]any{}
+	if strings.TrimSpace(doc) != "" {
+		if err := json.Unmarshal([]byte(doc), &settings); err != nil {
+			return fmt.Errorf("%s is not valid JSON; fix it first: %w", path, err)
+		}
+	}
+	if !c.setStartHook(settings, "codex", on) {
+		return nil
+	}
+	c.say("  start hook: %s", path)
+	if len(settings) == 0 && !on {
+		if c.dryRun {
+			c.say("  would remove %s", path)
+			return nil
+		}
+		return os.Remove(path)
+	}
+	data, _ := json.MarshalIndent(settings, "", "  ")
+	return c.writeFile(path, string(data)+"\n")
+}
+
+func shellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r == '/' || r == '.' || r == '-' || r == '_' || r == ':' || r == '=' ||
+			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // --- Codex (CLI, IDE extension, and Codex in the ChatGPT desktop app) ---
@@ -407,6 +586,9 @@ func (c *connector) connectCodex() error {
 			}
 		}
 	}
+	if err := c.codexHooks(true); err != nil {
+		return err
+	}
 	return c.setInstructions(filepath.Join(c.home, ".codex", "AGENTS.md"), true)
 }
 
@@ -422,6 +604,9 @@ func (c *connector) disconnectCodex() error {
 		if err := c.writeFile(path, next); err != nil {
 			return err
 		}
+	}
+	if err := c.codexHooks(false); err != nil {
+		return err
 	}
 	return c.setInstructions(filepath.Join(c.home, ".codex", "AGENTS.md"), false)
 }
@@ -475,6 +660,7 @@ func cmdDoctor(app *App, out io.Writer) error {
 	if claudeErr == nil || exists(filepath.Join(home, ".claude")) {
 		check(has(filepath.Join(home, ".claude", "CLAUDE.md"), mdBegin), "Claude Code: instructions", "ccmd connect claude")
 		check(has(filepath.Join(home, ".claude", "settings.json"), "CLAUDE_CODE_ENABLE_TELEMETRY"), "Claude Code: telemetry", "ccmd connect claude")
+		check(hasStartHook(filepath.Join(home, ".claude", "settings.json")), "Claude Code: start hook (waiting handoffs)", "ccmd connect claude")
 		if claudeErr == nil {
 			mcpOut, _ := exec.Command("claude", "mcp", "get", "ccmd").CombinedOutput()
 			check(strings.Contains(string(mcpOut), "mcp"), "Claude Code: MCP server", "ccmd connect claude")
@@ -504,11 +690,18 @@ func cmdDoctor(app *App, out io.Writer) error {
 		check(has(cfg, "[mcp_servers.ccmd]"), "Codex: MCP server", "ccmd connect codex")
 		check(has(cfg, "[otel"), "Codex: telemetry", "ccmd connect codex")
 		check(has(filepath.Join(home, ".codex", "AGENTS.md"), mdBegin), "Codex: instructions", "ccmd connect codex")
+		check(hasStartHook(filepath.Join(home, ".codex", "hooks.json")), "Codex: start hook (waiting handoffs)", "ccmd connect codex, then trust it with /hooks in Codex")
 	} else {
 		skip("Codex", "not found (no codex on PATH, no ~/.codex, no ChatGPT or Codex app)")
 	}
+	if ag := findAgent(home, "antigravity"); ag.Found {
+		check(ag.Connected, "Antigravity: MCP server", "ccmd connect antigravity")
+		check(has(filepath.Join(home, ".gemini", "AGENTS.md"), mdBegin), "Antigravity: instructions", "ccmd connect antigravity")
+	} else {
+		skip("Antigravity", "not found")
+	}
 	if !ok {
-		return errors.New("some checks failed")
+		return errors.New("some checks failed (`ccmd setup` fixes the agent ones in one go)")
 	}
 	return nil
 }

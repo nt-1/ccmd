@@ -1,7 +1,7 @@
 ---
 title: CCMD design
-status: v1 built (plan step 4); 4b local version built
-updated: 2026-12-18
+status: v1 built (plan step 4); 4b local version built; easy setup and "continue in Y" built
+updated: 2026-12-21
 ---
 
 # CCMD: design
@@ -304,7 +304,105 @@ Made while building plan step 4. Change them here first.
   API run from source, the tests and `ccmd connect` read the same variables;
   `make` loads `.env`, and `make setup` re-points the CLI and agents.
 
-## 7. Open questions
+## 7. Easy setup and "continue in agent Y" (21 Dec)
+**Status: built** (agreed with Antoine 21 Dec: open Y *and* remind on start). First real use showed two kinds of friction:
+setup needs you to know which agents to connect, and a handoff needs you to
+know the commands on both sides (`--agent` in Terminal, the connector toggle
+in Claude desktop, a different route per app). Goal: the person says one
+sentence in agent X and only opens (or not even opens) agent Y.
+
+### 7.1 Setup finds your agents: `ccmd setup`
+Runs on first use (any `ccmd` command with no config) and any time after.
+1. **Checks the stack** (API reachable) and offers to start it.
+2. **Finds agents** three ways: commands on PATH (`claude`, `codex`, `agy`),
+   apps (`Claude.app`, `ChatGPT.app`, `Codex.app`, `Antigravity.app`), and
+   their config folders (`~/.claude`, `~/.codex`, Antigravity's). Web chats
+   (claude.ai, ChatGPT, Gemini web) leave no trace on the machine, so setup
+   asks once whether you use them.
+3. **Shows one list and asks once:**
+   ```
+   Found on this Mac            How it connects
+   [x] Claude Code              directly
+   [x] Claude desktop           directly (then switch on "ccmd" once in the app)
+   [x] Codex (CLI, app, IDE)    directly
+   [x] Antigravity (agy)        directly
+   Web chats, do you use them?
+   [ ] ChatGPT / claude.ai      the tunnel + Google sign-in, one paste per app
+   [ ] Gemini web               handoff links (no setup)
+   Connect the ticked ones? [Y/n]
+   ```
+4. **Proves it works:** each connected agent gets a check (`ccmd doctor`),
+   and anything left for the person (the Claude desktop toggle, a connector
+   URL to paste) is printed as a short to-do list, not buried in docs.
+5. **Keeps watching:** `ccmd doctor` checks every agent it finds, so one
+   installed later shows up as "FIX ... `ccmd setup`".
+
+Antigravity replaces Gemini CLI (discontinued Dec 2026): `ccmd connect agy`
+registers `ccmd mcp` in its MCP config and adds the instructions block.
+
+### 7.2 "Continue this in Y"
+**Sending side: one sentence.** "Continue this in Codex" is enough. The
+instructions block tells every agent to write the full contract itself (never
+ask the person to fill it in) and call `handoff` with `to` set from plain
+names: Claude, Claude Code, Claude desktop, Codex, ChatGPT, Antigravity,
+Gemini. "Claude" means any Claude.
+
+**Then CCMD opens Y for you** (new `open` step, on by default, only from the
+local `ccmd mcp`/CLI since a cloud chat cannot start apps on your Mac):
+
+| Target | What happens |
+|---|---|
+| Claude Code, Codex CLI, Antigravity | New Terminal tab in the same folder running `claude "pick up hof_…"` (or `codex`, `agy`). Nothing to type. |
+| Claude desktop, ChatGPT/Codex app | Opens the app with the pickup request on the clipboard; paste it or say "continue". |
+| claude.ai, ChatGPT web | Opens the site with "pick up hof_…" prefilled where supported. |
+| Gemini web | The existing link flow (PR 6), automatically. |
+
+**Receiving side: nothing, or one word.** Three safety nets, so it also
+works when Y was already open or opened later by hand:
+1. **Start hook.** Claude Code and Codex both support session-start hooks.
+   `ccmd connect` adds one that runs `ccmd inbox --hook`: if a handoff waits
+   for this agent and project, the agent opens with "Codex left you: *goal*.
+   Pick it up?" and "yes" is enough.
+2. **Plain words.** "continue", "pick up", "what's next" make the agent call
+   `pickup` with no id (newest for me in this project, else in any project).
+3. **Terminal.** `ccmd pickup` stops requiring `--agent`: with one waiting
+   handoff it takes it; with several it lists them and asks.
+
+### 7.3 How it is built
+- **Agent names live in the API** (`agents.py`): "Claude Code", "agy",
+  "ChatGPT" are normalised on create and pickup, so every client (CLI, local
+  MCP, `/mcp`, links) agrees. `claude` is a family: Claude Code, Claude
+  desktop and claude.ai all see and can pick up a handoff to "Claude".
+- **Opening is client side** (`cli/open.go`), because only a process on the
+  Mac can start apps: `osascript` opens a Terminal tab
+  (`cd <project> && codex '<prompt>'`; `agy -i` for Antigravity); `open -a`
+  for apps; prefilled `?q=` links for claude.ai and ChatGPT; the existing
+  link flow for Gemini. The project folder is the current repository, else a
+  folder of that name under a named root, else home. `checkpoint: approve`
+  never opens. Cloud chats (`/mcp`) cannot open anything, so they return a
+  prefilled link to give the person where one exists.
+- **Start hooks:** a `SessionStart` hook (`startup|clear`) running
+  `ccmd inbox --hook --agent <name>` in Claude Code's `settings.json` and
+  Codex's `~/.codex/hooks.json`. It prints a short note (added to the
+  agent's context) when something waits, prints nothing otherwise, gives up
+  after 2 s and never fails, so a stopped API never blocks an agent. Codex
+  asks the person to trust new hooks once (`/hooks`). Antigravity and the
+  desktop apps get no hook; there "continue" is enough.
+- **Pickup without `--agent`:** a plain terminal picks up on behalf of the
+  agent the handoff is for (`any` becomes `human`, `claude` becomes
+  `claude-code`). With several waiting it asks which, or lists them.
+- **Antigravity:** `ccmd mcp` in `~/.gemini/config/mcp_config.json`
+  (`CCMD_AGENT=antigravity`) and the instructions block in
+  `~/.gemini/AGENTS.md`. No usage yet.
+- **First run:** `setup_done` in `~/.ccmd/config.json`; a bare `ccmd` in a
+  terminal runs setup until it is set. `make setup` runs `ccmd setup`.
+
+### 7.4 Out of scope here
+The shared multi-agent workspace (several agents on one goal, instead of
+A to B) is a separate design; the inbox and plain agent names above are
+pieces it can reuse.
+
+## 8. Open questions
 - Python vs TypeScript for the server (Python assumed).
 - Which quota numbers each CLI actually exposes, and how to estimate the rest.
 - Auth for multiple people (when UC3 starts).
@@ -312,7 +410,7 @@ Made while building plan step 4. Change them here first.
 - Hermes: confirm license and that a custom memory provider can cover all of
   its memory (not just part of it); check Claude Code and Gemini support.
 
-## 8. Plan
+## 9. Plan
 1. Principles and scope — this document. ✓
 2. Memory model — v1 shape in section 5. ✓ (refine as we build)
 3. Delegation, chains and cost tracking: handoff contract, recipes, numbers.

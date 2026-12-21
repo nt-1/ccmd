@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query, Request
 from psycopg.types.json import Jsonb
 
+from .agents import accepts, addressed_to, canonical
 from .db import enqueue
 from .ids import new_id
 from .models import ApproveIn, Handoff, HandoffIn, PickupIn
@@ -51,7 +52,7 @@ async def create_handoff(body: HandoffIn, request: Request) -> Handoff:
             """,
             (
                 hid, body.project, body.from_.agent, body.from_.person, body.from_.session,
-                body.to.agent or "any", body.to.person, body.goal, body.done_means,
+                canonical(body.to.agent), body.to.person, body.goal, body.done_means,
                 Jsonb(body.context.model_dump()), Jsonb(body.artifacts),
                 Jsonb(body.open_questions), body.checkpoint,
             ),
@@ -67,7 +68,7 @@ async def list_handoffs(
     request: Request,
     status: str | None = None,
     project: str | None = None,
-    to: str | None = Query(None, description="Agent name; also matches handoffs to 'any'"),
+    to: str | None = Query(None, description="Agent name; also matches handoffs to 'any' and to its family"),
     limit: int = Query(20, le=200),
 ) -> list[Handoff]:
     where, args = [], []
@@ -78,8 +79,8 @@ async def list_handoffs(
         where.append("project = %s")
         args.append(project)
     if to:
-        where.append("(to_agent = %s OR to_agent = 'any')")
-        args.append(to)
+        where.append("to_agent = ANY(%s)")
+        args.append(addressed_to(to))
     sql = "SELECT * FROM handoffs"
     if where:
         sql += " WHERE " + " AND ".join(where)
@@ -123,6 +124,7 @@ async def approve_handoff(hid: str, body: ApproveIn, request: Request) -> Handof
 @router.post("/{hid}/pickup", response_model=Handoff)
 async def pickup_handoff(hid: str, body: PickupIn, request: Request) -> Handoff:
     """Claim a handoff. Atomic: only one agent can pick it up."""
+    body = body.model_copy(update={"agent": canonical(body.agent)})
     async with request.app.state.pool.connection() as conn:
         cur = await conn.execute("SELECT * FROM handoffs WHERE id = %s FOR UPDATE", (hid,))
         r = await cur.fetchone()
@@ -130,7 +132,7 @@ async def pickup_handoff(hid: str, body: PickupIn, request: Request) -> Handoff:
             raise HTTPException(404, f"handoff {hid} not found")
         if r["status"] != "open":
             raise HTTPException(409, f"handoff {hid} is {r['status']} (by {r['picked_up_by']})")
-        if r["to_agent"] not in ("any", body.agent):
+        if not accepts(r["to_agent"], body.agent):
             raise HTTPException(409, f"handoff {hid} is for {r['to_agent']}, not {body.agent}")
         if r["checkpoint"] == "approve" and not r["approved_at"]:
             raise HTTPException(

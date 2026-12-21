@@ -172,43 +172,80 @@ func (a *App) ListHandoffs(status string, allProjects bool, forMe bool) ([]Hando
 	return out, err
 }
 
+// waiting lists the open handoffs for this agent (anyone's, when the agent is
+// unknown), in this project first, else in every project. note explains a
+// fallback to other projects.
+func (a *App) waiting() (list []Handoff, note string, err error) {
+	forMe := a.agent != ""
+	list, err = a.ListHandoffs("open", false, forMe)
+	if err != nil || len(list) > 0 || a.project == "" {
+		return list, "", err
+	}
+	list, err = a.ListHandoffs("open", true, forMe)
+	if len(list) > 0 {
+		note = fmt.Sprintf("> Note: no open handoff for project `%s`; this one is for `%s`.\n\n", a.project, list[0].Project)
+	}
+	return list, note, err
+}
+
+// ErrSeveral is returned by Pickup when it cannot choose for the person.
+type ErrSeveral struct{ List []Handoff }
+
+func (e *ErrSeveral) Error() string {
+	return "several handoffs are waiting; name one with `ccmd pickup <id>`:\n" + renderHandoffList(e.List)
+}
+
+// pickupAs is who picks up when the agent is unknown (a person at a
+// terminal, about to paste the briefing into an agent): the agent the
+// handoff is for.
+func pickupAs(to string) string {
+	switch to {
+	case "", "any":
+		return "human"
+	case "claude":
+		return "claude-code"
+	}
+	return to
+}
+
 // Pickup claims a handoff (the newest open one for this agent and project
-// when id is empty) and returns the briefing to read.
+// when id is empty) and returns the briefing to read. When the agent is
+// unknown it takes the only waiting handoff, and refuses to guess between
+// several.
 func (a *App) Pickup(id string, peek bool) (string, error) {
 	var h Handoff
 	note := ""
 	if id == "" {
-		list, err := a.ListHandoffs("open", false, true)
+		list, n, err := a.waiting()
 		if err != nil {
 			return "", err
 		}
 		if len(list) == 0 {
-			list, err = a.ListHandoffs("open", true, true)
-			if err != nil {
-				return "", err
-			}
-			if len(list) > 0 && a.project != "" {
-				note = fmt.Sprintf("> Note: no open handoff for project `%s`; this one is for `%s`.\n\n", a.project, list[0].Project)
-			}
-		}
-		if len(list) == 0 {
 			who := a.agent
 			if who == "" {
-				who = "any agent"
+				who = "anyone"
 			}
 			return "", fmt.Errorf("no open handoff for %s", who)
 		}
-		id = list[0].ID
+		if a.agent == "" && len(list) > 1 {
+			return "", &ErrSeveral{List: list}
+		}
+		id, note = list[0].ID, n
 	}
 	if peek {
 		if err := a.api.do("GET", "/v1/handoffs/"+id, nil, nil, &h); err != nil {
 			return "", err
 		}
 	} else {
-		if a.agent == "" {
-			return "", errors.New("cannot tell which agent is picking up: pass --agent (claude-code, codex, gemini) or set CCMD_AGENT")
+		agent := a.agent
+		if agent == "" {
+			var cur Handoff
+			if err := a.api.do("GET", "/v1/handoffs/"+id, nil, nil, &cur); err != nil {
+				return "", err
+			}
+			agent = pickupAs(cur.To.Agent)
 		}
-		body := Party{Agent: a.agent, Person: a.cfg.Person}
+		body := Party{Agent: agent, Person: a.cfg.Person}
 		if err := a.api.do("POST", "/v1/handoffs/"+id+"/pickup", nil, body, &h); err != nil {
 			return "", err
 		}
@@ -446,7 +483,11 @@ func (a *App) renderBriefing(h *Handoff, mem []MemoryItem, claimed bool) string 
 	}
 	w("\n---\n")
 	if claimed {
-		w("You (%s) have picked this up. ", a.agent)
+		who := h.PickedUpBy
+		if who == "" {
+			who = a.agent
+		}
+		w("You (%s) have picked this up. ", orDash(who))
 	} else {
 		w("Peek only: not picked up. ")
 	}

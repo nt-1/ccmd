@@ -12,7 +12,7 @@ CCMD_PUBLIC_API_PORT ?= 8788
 help:
 	@echo "make up        start the local stack (API, Postgres, Kafka, collector, SilverBullet)"
 	@echo "make install   build the ccmd CLI into $(BIN)"
-	@echo "make setup     point ccmd and your agents at this stack's ports (ccmd use local + ccmd connect)"
+	@echo "make setup     point ccmd at this stack and connect the agents it finds (ccmd use local + ccmd setup)"
 	@echo "make test      run API and CLI tests (API tests need Postgres: make up)"
 	@echo "make api       run the API from source on :$(CCMD_API_PORT) (stop the compose api first)"
 	@echo "make public    start the public API for cloud chats on :$(CCMD_PUBLIC_API_PORT) (docs/remote.md)"
@@ -30,7 +30,7 @@ install:
 
 setup:
 	$(BIN)/ccmd use local
-	$(BIN)/ccmd connect
+	$(BIN)/ccmd setup
 
 test: test-api test-cli
 

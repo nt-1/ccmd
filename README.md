@@ -1,6 +1,6 @@
 # CCMD (Central Command)
 
-A control plane for your AI agents (Claude Code, Codex CLI, Gemini CLI):
+A control plane for your AI agents (Claude Code, Claude desktop, Codex, Antigravity, ChatGPT, Gemini):
 shared memory, handoffs between agents, and usage tracking. Later: chains of
 agents and shared rules for agents from several people.
 
@@ -18,27 +18,29 @@ git clone https://github.com/nt-1/ccmd && cd ccmd
 cp .env.example .env     # optional: change ports or passwords (see below)
 make up                  # API on :8787, Postgres, Kafka, OTel Collector, SilverBullet
 make install             # builds ccmd into $(go env GOPATH)/bin
-make setup               # points ccmd at the API and wires Claude Code and Codex
-                         # (MCP, instructions, telemetry) on the ports in .env
+make setup               # points ccmd at the API, finds your agents and connects
+                         # them after one yes (MCP, instructions, start hooks, telemetry)
 ccmd root add ~/Documents/Work --as work   # optional: portable file references
 ccmd doctor
 ```
 
-Restart Claude Code, Codex and Claude Desktop after `make setup`.
+Setup ends with a short list of what is left for you (restart Claude desktop
+and turn on its ccmd connector once; trust ccmd's start hook once in Codex
+with `/hooks`). Typing `ccmd` on its own the first time runs the same setup.
 
 ### Which apps connect
 
-`ccmd connect` (or `make setup`) wires every app below that it finds;
-`ccmd connect <name>` does one.
+`ccmd setup` (or `make setup`) finds every app below on your Mac (command,
+app or config folder) and connects them all; `ccmd connect <name>` does one.
 
 | App | `ccmd connect` | Shared memory and handoffs | Usage |
 |---|---|---|---|
 | Claude Code (terminal, IDE) | `claude` | yes | yes |
 | Claude Desktop (chat) | `claude-desktop` | yes, through the MCP tools | no: it sends no telemetry |
 | Codex CLI, Codex IDE extension, Codex in the ChatGPT desktop app | `codex` | yes (all three share `~/.codex/config.toml`) | yes |
+| Antigravity (`agy`, replaced Gemini CLI) | `antigravity` | yes | not yet |
 | claude.ai (web, projects, mobile), ChatGPT chat | custom connector, see [docs/remote.md](docs/remote.md) | yes, through `/mcp` with Google sign-in, via a tunnel | no |
-| Gemini on the web | not yet | US only for now | no |
-| Gemini CLI | not yet | later | later |
+| Gemini on the web | nothing to connect | through private handoff links ([docs/remote.md](docs/remote.md)) | no |
 
 Desktop apps have no project folder, so in them name the project when you ask
 ("pick up the ccmd handoff", "remember for ccmd that ...").
@@ -73,9 +75,21 @@ what `ccmd connect` wrote earlier, and leaves settings you made yourself alone.
 
 ## Use it
 
-In Claude Code, mid-task: *"hand this off to Codex"*. Claude calls the
-`handoff` tool and tells you the id. In Codex: *"pick up the handoff"*.
-Codex calls `pickup` and gets the full briefing.
+In any agent, mid-task: *"continue this in Codex"* (or Claude, Claude
+desktop, Antigravity, ChatGPT, Gemini). The agent writes the handoff itself,
+and CCMD opens the other agent for you:
+
+| Continue in | What CCMD does |
+|---|---|
+| Claude Code, Codex, Antigravity | opens a new Terminal tab in the project folder, already picking up |
+| Claude desktop, Codex or ChatGPT app (no command installed) | opens the app, with the request on the clipboard |
+| claude.ai, ChatGPT on the web | opens the site with the request typed in |
+| Gemini on the web | opens Gemini, with a prompt and a private link on the clipboard |
+
+If the other agent was already open, or you open it later, it tells you a
+handoff is waiting when its session starts (Claude Code and Codex), or you
+just say *"continue"*. Add `--no-open` (CLI) or `open: false` (tool) to
+skip opening.
 
 The same from a terminal:
 
@@ -85,7 +99,9 @@ ccmd handoff --to codex --goal "Add --by week to ccmd usage" \
   --decision "Group in SQL | the API owns all logic" \
   --tried "date_trunc in Python | timezone bugs" \
   --artifact server/src/ccmd_api/usage.py --question "Weeks start Monday?"
-ccmd pickup                      # in the other agent: newest open handoff for it
+ccmd inbox                       # what is waiting for you
+ccmd pickup                      # newest open handoff for this agent (from a plain
+                                 # terminal: the only one waiting, or pick from a list)
 ccmd pickup --gemini             # Gemini web: a secret link to paste (docs/remote.md)
 ccmd remember --kind decision "Postgres is the source of truth for memory"
 ccmd recall postgres

@@ -56,7 +56,7 @@ var mcpTools = []mcpTool{
 		Description: "Hand the current task to another agent with full context, so it never has to be " +
 			"re-explained. Use when the user asks to hand off, or before stopping mid-task.",
 		InputSchema: obj(map[string]any{
-			"to":         str("Agent to hand to: claude-code, codex, gemini or any"),
+			"to":         str("Who continues the work, in the user's words: Claude, Claude Code, Claude desktop, claude.ai, Codex, ChatGPT, Antigravity, Gemini, or any. 'Claude' means any Claude"),
 			"goal":       str("The goal in one sentence"),
 			"done_means": str("Testable completion criteria"),
 			"decisions": map[string]any{"type": "array", "description": "Decisions made and why",
@@ -69,6 +69,7 @@ var mcpTools = []mcpTool{
 			"notes":          str("Anything else the next agent needs"),
 			"checkpoint":     map[string]any{"type": "string", "enum": []string{"auto", "approve"}, "description": "approve: a human must approve before pickup"},
 			"project":        str("Project name. Default: the current git repository. Required in desktop apps, which have no repository: use the name the user uses"),
+			"open":           map[string]any{"type": "boolean", "description": "Open the other agent for the user, ready to pick up. Default true"},
 		}, "goal", "done_means"),
 	},
 	{
@@ -228,6 +229,7 @@ func callTool(app *App, name string, raw json.RawMessage) (string, error) {
 			Notes         string     `json:"notes"`
 			Checkpoint    string     `json:"checkpoint"`
 			Project       string     `json:"project"`
+			Open          *bool      `json:"open"`
 		}
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return "", err
@@ -240,12 +242,8 @@ func callTool(app *App, name string, raw json.RawMessage) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		msg := fmt.Sprintf("Handoff %s created for %s in project %s. Tell the user: in the other agent, say \"pick up %s\" (or run `ccmd pickup %s`).",
-			h.ID, h.To.Agent, h.Project, h.ID, h.ID)
-		if h.Checkpoint == "approve" {
-			msg += fmt.Sprintf(" It waits for approval first: `ccmd approve %s`.", h.ID)
-		}
-		return msg, nil
+		msg := fmt.Sprintf("Handoff %s created for %s in project %s. ", h.ID, h.To.Agent, h.Project)
+		return msg + "Tell the user: " + app.OpenAgent(h, a.Open == nil || *a.Open), nil
 	case "pickup":
 		var a struct {
 			ID      string `json:"id"`
