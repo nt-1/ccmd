@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 var version = "0.1.0"
@@ -19,10 +21,11 @@ var version = "0.1.0"
 const usageText = `ccmd: shared memory and handoffs between your AI agents.
 
 Handoffs
-  ccmd handoff --to codex --goal "..." [--done "..."] [--decision "what | why"]...
+  ccmd handoff --to codex --goal "..." [--done "..."] [--no-open] [--decision "what | why"]...
                [--constraint "..."]... [--tried "what | result"]... [--artifact path]...
                [--question "..."]... [--notes "..."] [--checkpoint approve] [--file contract.json|-]
   ccmd pickup [id] [--peek] [--agent codex]    claim the newest handoff for you and print it
+  ccmd inbox [--all]                            handoffs waiting for you (agents run it on start)
   ccmd pickup [id] --gemini [--ttl 24]         secret link for Gemini web: copies a prompt, opens Gemini
   ccmd unlink <id>                             revoke a handoff's links
   ccmd handoffs [--all] [--status open]        list handoffs
@@ -39,8 +42,9 @@ Usage
 Setup
   ccmd use <url|local>                          point at a CCMD API
   ccmd root add <path> --as <name> | root list | root rm <name>
-  ccmd connect [claude|claude-desktop|codex|all] [--dry-run]   wire agents to CCMD
-  ccmd disconnect [claude|claude-desktop|codex|all]
+  ccmd setup [--yes]                            find your agents and connect them (runs on first use)
+  ccmd connect [claude|claude-desktop|codex|antigravity|all] [--dry-run]   wire agents to CCMD
+  ccmd disconnect [claude|claude-desktop|codex|antigravity|all]
   ccmd doctor
   ccmd mcp                                      MCP server over stdio (agents launch this)
   ccmd version
@@ -91,6 +95,11 @@ func printJSON(w io.Writer, v any) error {
 }
 
 func run(args []string, out io.Writer) error {
+	if len(args) == 0 && isTerminal(os.Stdin) {
+		if cfg, err := loadConfig(); err == nil && !cfg.SetupDone {
+			return cmdSetup(nil, out)
+		}
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(out, usageText)
 		return nil
@@ -104,16 +113,26 @@ func run(args []string, out io.Writer) error {
 		return cmdUse(args, out)
 	case "root":
 		return cmdRoot(args, out)
+	case "setup":
+		return cmdSetup(args, out)
 	case "connect":
 		return cmdConnect(args, out, true)
 	case "disconnect":
 		return cmdConnect(args, out, false)
 	}
 	app, err := newApp()
+	if cmd == "inbox" && hasArg(args, "--hook") {
+		if err == nil {
+			_ = cmdInbox(app, args, out)
+		}
+		return nil // a start hook must never get in the agent's way
+	}
 	if err != nil {
 		return err
 	}
 	switch cmd {
+	case "inbox":
+		return cmdInbox(app, args, out)
 	case "handoff":
 		return cmdHandoff(app, args, out)
 	case "pickup":
@@ -159,7 +178,8 @@ func cmdHandoff(app *App, args []string, out io.Writer) error {
 	var h Handoff
 	var decisions, constraints, tried, artifacts, questions multi
 	file := fs.String("file", "", "contract as JSON (path, or - for stdin)")
-	fs.StringVar(&h.To.Agent, "to", "", "agent to hand to: claude-code, codex, gemini or any")
+	fs.StringVar(&h.To.Agent, "to", "", "who continues: Claude, Claude Code, Claude desktop, Codex, ChatGPT, Antigravity, Gemini or any")
+	noOpen := fs.Bool("no-open", false, "do not open the other agent")
 	fs.StringVar(&h.Goal, "goal", "", "one sentence")
 	fs.StringVar(&h.DoneMeans, "done", "", "testable completion criteria")
 	fs.StringVar(&h.Context.Notes, "notes", "", "anything else the next agent needs")
@@ -235,10 +255,7 @@ func cmdHandoff(app *App, args []string, out io.Writer) error {
 		return printJSON(out, created)
 	}
 	fmt.Fprintf(out, "Handoff %s created for %s (project %s).\n", created.ID, created.To.Agent, created.Project)
-	if created.Checkpoint == "approve" {
-		fmt.Fprintf(out, "It waits for a human: ccmd approve %s\n", created.ID)
-	}
-	fmt.Fprintf(out, "In the other agent, run: ccmd pickup %s\n", created.ID)
+	fmt.Fprintln(out, app.OpenAgent(created, !*noOpen))
 	return nil
 }
 
@@ -281,11 +298,114 @@ func cmdPickup(app *App, args []string, out io.Writer) error {
 		return nil
 	}
 	text, err := app.Pickup(id, *peek)
+	var several *ErrSeveral
+	if errors.As(err, &several) && isTerminal(os.Stdin) {
+		h, cerr := choose(several.List, os.Stdin, out)
+		if cerr != nil {
+			return cerr
+		}
+		text, err = app.Pickup(h.ID, *peek)
+	}
 	if err != nil {
 		return err
 	}
 	fmt.Fprint(out, text)
 	return nil
+}
+
+// choose asks the person which handoff to take.
+func choose(list []Handoff, in io.Reader, out io.Writer) (*Handoff, error) {
+	fmt.Fprintln(out, "Several handoffs are waiting:")
+	for i, h := range list {
+		fmt.Fprintf(out, "  %d. %s  %s -> %s  [%s]  %s\n", i+1, h.ID, h.From.Agent, h.To.Agent, h.Project, h.Goal)
+	}
+	fmt.Fprint(out, "Which one? [1] ")
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	line = strings.TrimSpace(line)
+	n := 1
+	if line != "" {
+		if _, err := fmt.Sscanf(line, "%d", &n); err != nil || n < 1 || n > len(list) {
+			return nil, fmt.Errorf("no handoff number %q", line)
+		}
+	}
+	return &list[n-1], nil
+}
+
+// isTerminal reports whether f is an interactive terminal (not a pipe or file).
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+func hasArg(args []string, a string) bool {
+	for _, x := range args {
+		if x == a {
+			return true
+		}
+	}
+	return false
+}
+
+// cmdInbox lists the handoffs waiting for this agent. With --hook it is the
+// agents' session-start hook: silent when nothing waits or the API is down,
+// otherwise a short note the agent reads before the person's first message.
+func cmdInbox(app *App, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
+	hook := fs.Bool("hook", false, "print a note for an agent's start hook")
+	all := fs.Bool("all", false, "every project")
+	fs.StringVar(&app.agent, "agent", app.agent, "whose inbox")
+	asJSON := fs.Bool("json", false, "JSON output")
+	if *hook {
+		fs.SetOutput(io.Discard)
+	}
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	if *hook {
+		app.api.http.Timeout = 2 * time.Second
+	}
+	var list []Handoff
+	var err error
+	if *all {
+		list, err = app.ListHandoffs("open", true, app.agent != "")
+	} else {
+		list, _, err = app.waiting()
+	}
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(out, list)
+	}
+	if *hook {
+		fmt.Fprint(out, renderInboxNote(list))
+		return nil
+	}
+	if len(list) == 0 {
+		fmt.Fprintln(out, "Nothing waiting.")
+		return nil
+	}
+	fmt.Fprint(out, renderHandoffList(list))
+	return nil
+}
+
+func renderInboxNote(list []Handoff) string {
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("CCMD: work handed to you by another agent is waiting:\n")
+	for i, h := range list {
+		if i == 3 {
+			fmt.Fprintf(&b, "- and %d more (ccmd inbox)\n", len(list)-3)
+			break
+		}
+		fmt.Fprintf(&b, "- %s from %s, project %s: %s\n", h.ID, h.From.Agent, orDash(h.Project), h.Goal)
+	}
+	b.WriteString("In your first reply, tell the user in one line and ask whether to continue it. " +
+		"If the user's first message already asks to continue or pick up, call the CCMD pickup tool " +
+		"with that id straight away.\n")
+	return b.String()
 }
 
 func cmdHandoffs(app *App, args []string, out io.Writer) error {

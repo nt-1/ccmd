@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextvars
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from urllib.parse import quote
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException
@@ -25,7 +26,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 from starlette.types import Receive, Scope, Send
 
-from . import __version__, handoffs, links, memory, usage
+from . import __version__, agents, handoffs, links, memory, usage
 from .config import Settings
 from .models import Handoff, HandoffIn, Link, LinkIn, MemoryIn, MemoryItem, PickupIn, UsageRow
 
@@ -41,9 +42,11 @@ ProjectArg = Annotated[str, Field(
 
 INSTRUCTIONS = (
     "CCMD is the user's shared memory and handoff hub for all their AI agents "
-    "(Claude Code, Codex, Gemini, claude.ai, ChatGPT). Use recall before asking the "
-    "user something another agent may already know; remember durable decisions; "
-    "handoff to pass work to another agent with full context; pickup to continue one; "
+    "(Claude Code, Claude desktop, Codex, Antigravity, claude.ai, ChatGPT, Gemini). Use recall "
+    "before asking the user something another agent may already know; remember durable "
+    "decisions. When the user says \"continue this in <agent>\", call handoff yourself with "
+    "the full contract (never ask the user to fill it in). When the user says \"continue\" or "
+    "\"pick up\", call pickup. "
     "handoff_link to give a handoff to Gemini web, which cannot connect to CCMD. "
     "You have no project folder, so name the project (ask the user if unsure)."
 )
@@ -79,7 +82,7 @@ def build(app: FastAPI, settings: Settings) -> tuple[MCPServer, StreamableHTTPSe
         goal: Annotated[str, Field(description="The goal in one sentence")],
         done_means: Annotated[str, Field(description="Testable completion criteria")],
         project: ProjectArg,
-        to: Annotated[str, Field(description="Agent to hand to: claude-code, codex, gemini or any")] = "any",
+        to: Annotated[str, Field(description=agents.TO_HELP)] = "any",
         decisions: Annotated[list[DecisionArg], Field(description="Decisions made and why")] = [],  # noqa: B006
         constraints: Annotated[list[str], Field(description="Constraints the next agent must respect")] = [],  # noqa: B006
         tried: Annotated[list[TriedArg], Field(description="What was tried and what happened")] = [],  # noqa: B006
@@ -103,7 +106,12 @@ def build(app: FastAPI, settings: Settings) -> tuple[MCPServer, StreamableHTTPSe
         except HTTPException as e:
             raise _fail(e) from e
         msg = (f"Handoff {h.id} created for {h.to.agent} in project {h.project}. Tell the user: "
-               f'in the other agent, say "pick up {h.id}" (or run `ccmd pickup {h.id}`).')
+               f'open {h.to.agent if h.to.agent != "any" else "the other agent"} and say "continue".')
+        if h.to.agent in agents.PREFILL:
+            url = agents.PREFILL[h.to.agent] + quote(agents.pickup_prompt(h.id))
+            msg += f" Or give the user this link, which opens it with the request typed in: {url}"
+        elif h.to.agent == "gemini":
+            msg += " For Gemini web, call handoff_link next and give the user the prompt it returns."
         if h.checkpoint == "approve":
             msg += f" It waits for approval first: `ccmd approve {h.id}`."
         return msg

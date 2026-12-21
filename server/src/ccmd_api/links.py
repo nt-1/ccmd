@@ -20,6 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
 from . import handoffs, memory, remote_mcp
+from .agents import accepts, canonical
 from .models import Link, LinkIn, PickupIn
 
 router = APIRouter(prefix="/v1/handoffs", tags=["links"])
@@ -40,6 +41,7 @@ def _hash(token: str) -> str:
 
 @router.post("/{hid}/links", status_code=201, response_model=Link)
 async def create_link(hid: str, body: LinkIn, request: Request) -> Link:
+    body = body.model_copy(update={"agent": canonical(body.agent)})
     async with request.app.state.pool.connection() as conn:
         cur = await conn.execute("SELECT * FROM handoffs WHERE id = %s", (hid,))
         r = await cur.fetchone()
@@ -47,7 +49,7 @@ async def create_link(hid: str, body: LinkIn, request: Request) -> Link:
             raise HTTPException(404, f"handoff {hid} not found")
         if r["status"] != "open":
             raise HTTPException(409, f"handoff {hid} is {r['status']} (by {r['picked_up_by']})")
-        if r["to_agent"] not in ("any", body.agent):
+        if not accepts(r["to_agent"], body.agent):
             raise HTTPException(409, f"handoff {hid} is for {r['to_agent']}, not {body.agent}")
         if r["checkpoint"] == "approve" and not r["approved_at"]:
             raise HTTPException(

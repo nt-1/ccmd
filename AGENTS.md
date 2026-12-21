@@ -34,7 +34,8 @@ If `ccmd` is connected (`ccmd doctor`), use it on this repo too:
 - `remember` for durable decisions; `recall` before asking the user
   something another agent may already know.
 
-CLI equivalents: `ccmd pickup [id]`, `ccmd handoff --to codex --goal ...`,
+"Continue this in <agent>" means `handoff` with that agent; CCMD opens it.
+CLI equivalents: `ccmd pickup [id]`, `ccmd inbox`, `ccmd handoff --to codex --goal ...`,
 `ccmd remember --kind decision "..."`, `ccmd recall <words>`, `ccmd usage`.
 
 ## Memory

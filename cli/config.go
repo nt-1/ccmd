@@ -28,7 +28,9 @@ type Config struct {
 	Token    string            `json:"token,omitempty"`
 	Person   string            `json:"person,omitempty"`
 	Roots    map[string]string `json:"roots"`
-	path     string
+	// SetupDone is set by `ccmd setup`; until then, a bare `ccmd` runs it.
+	SetupDone bool `json:"setup_done,omitempty"`
+	path      string
 }
 
 func ccmdHome() string {

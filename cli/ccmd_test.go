@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,14 @@ import (
 	"strings"
 	"testing"
 )
+
+// TestMain keeps tests from opening real apps, tabs or pages.
+func TestMain(m *testing.M) {
+	fail := func(string) error { return errors.New("disabled in tests") }
+	newTerminalTab, openApp, openURL, copyText = fail, fail, fail, fail
+	appDirs = func() []string { return nil }
+	os.Exit(m.Run())
+}
 
 func TestRefs(t *testing.T) {
 	work := t.TempDir()
@@ -130,6 +139,8 @@ func fakeAPI(t *testing.T) (*httptest.Server, *[]string) {
 			json.NewEncoder(w).Encode(h)
 		case r.Method == "GET" && r.URL.Path == "/v1/handoffs":
 			io.WriteString(w, `[{"id":"hof_test","status":"open","from":{"agent":"claude-code"},"to":{"agent":"codex"},"project":"p","goal":"g"}]`)
+		case r.Method == "GET" && r.URL.Path == "/v1/handoffs/hof_test":
+			io.WriteString(w, `{"id":"hof_test","status":"open","from":{"agent":"claude-code"},"to":{"agent":"codex"},"project":"p","goal":"Ship v1"}`)
 		case r.URL.Path == "/v1/handoffs/hof_test/pickup":
 			io.WriteString(w, `{"id":"hof_test","status":"picked_up","from":{"agent":"claude-code","person":"alice"},"to":{"agent":"codex"},"project":"p","goal":"Ship v1","done_means":"tests pass","context":{"decisions":[{"what":"Go CLI","why":"startup"}],"constraints":[],"tried":[]},"artifacts":["work:/ccmd/README.md"],"open_questions":[]}`)
 		case r.Method == "POST" && r.URL.Path == "/v1/handoffs/hof_test/links":
@@ -390,5 +401,165 @@ func TestPickupGeminiLink(t *testing.T) {
 	out.Reset()
 	if err := run([]string{"unlink", "hof_test"}, &out); err != nil || !strings.Contains(out.String(), "1 link") {
 		t.Fatalf("unlink: %v %s", err, out.String())
+	}
+}
+
+func TestSetupFindsAndConnects(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CCMD_HOME", filepath.Join(home, ".ccmd"))
+	t.Setenv("CCMD_URL", "http://127.0.0.1:1") // not running
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	apps := t.TempDir()
+	os.MkdirAll(filepath.Join(apps, "Antigravity.app"), 0o755)
+	old := appDirs
+	appDirs = func() []string { return []string{apps} }
+	t.Cleanup(func() { appDirs = old })
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+
+	var out bytes.Buffer
+	if err := run([]string{"setup", "--yes"}, &out); err != nil {
+		t.Fatal(err, out.String())
+	}
+	o := out.String()
+	for _, want := range []string{"not running", "Codex (CLI, app, IDE)", "found", "Antigravity", "Claude desktop", "not found", "/hooks"} {
+		if !strings.Contains(o, want) {
+			t.Errorf("setup output lacks %q:\n%s", want, o)
+		}
+	}
+	for _, f := range []string{".codex/config.toml", ".codex/hooks.json", ".gemini/config/mcp_config.json", ".gemini/AGENTS.md"} {
+		if _, err := os.Stat(filepath.Join(home, f)); err != nil {
+			t.Errorf("setup did not write %s", f)
+		}
+	}
+	if !jsonHasServer(antigravityMCPConfig(home)) {
+		t.Error("antigravity MCP server missing")
+	}
+	cfg, _ := loadConfig()
+	if !cfg.SetupDone {
+		t.Error("setup_done not saved")
+	}
+}
+
+func TestStartHooks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CCMD_HOME", filepath.Join(home, ".ccmd"))
+	t.Setenv("PATH", t.TempDir())
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	mine := `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo hi"}]}]}}`
+	path := filepath.Join(home, ".claude", "settings.json")
+	os.WriteFile(path, []byte(mine), 0o644)
+
+	var out bytes.Buffer
+	for i := 0; i < 2; i++ { // twice: must not add a second hook
+		if err := run([]string{"connect", "claude"}, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, _ := os.ReadFile(path)
+	if strings.Count(string(data), "inbox --hook --agent claude-code") != 1 || !strings.Contains(string(data), "echo hi") {
+		t.Fatalf("settings: %s", data)
+	}
+	if err := run([]string{"disconnect", "claude"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	if strings.Contains(string(data), "inbox --hook") || !strings.Contains(string(data), "echo hi") {
+		t.Fatalf("after disconnect: %s", data)
+	}
+
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+	run([]string{"connect", "codex"}, &out)
+	hooks := filepath.Join(home, ".codex", "hooks.json")
+	if !hasStartHook(hooks) {
+		t.Fatal("codex hook missing")
+	}
+	run([]string{"disconnect", "codex"}, &out)
+	if _, err := os.Stat(hooks); err == nil {
+		t.Fatal("codex hooks.json should be gone when only ours was in it")
+	}
+}
+
+func TestOpenAgent(t *testing.T) {
+	t.Setenv("CCMD_HOME", t.TempDir())
+	t.Setenv("CCMD_NO_OPEN", "")
+	app, err := newApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.cwd = t.TempDir()
+	var tab, page string
+	oldTab, oldURL, oldLook := newTerminalTab, openURL, lookPath
+	newTerminalTab = func(c string) error { tab = c; return nil }
+	openURL = func(u string) error { page = u; return nil }
+	lookPath = func(name string) (string, error) {
+		if name == "codex" {
+			return "/bin/codex", nil
+		}
+		return "", errors.New("no")
+	}
+	t.Cleanup(func() { newTerminalTab, openURL, lookPath = oldTab, oldURL, oldLook })
+
+	msg := app.OpenAgent(&Handoff{ID: "hof_1", To: Party{Agent: "codex"}, Project: "p"}, true)
+	if !strings.Contains(msg, "Opened Codex in a new Terminal tab") ||
+		!strings.Contains(tab, "codex 'Pick up CCMD handoff hof_1 and continue the work.'") || !strings.HasPrefix(tab, "cd ") {
+		t.Fatalf("msg %q, tab %q", msg, tab)
+	}
+	msg = app.OpenAgent(&Handoff{ID: "hof_2", To: Party{Agent: "chatgpt"}}, true)
+	if page != "https://chatgpt.com/?q=Pick%20up%20CCMD%20handoff%20hof_2%20and%20continue%20the%20work." || !strings.Contains(msg, "ChatGPT") {
+		t.Fatalf("msg %q, page %q", msg, page)
+	}
+	tab = ""
+	msg = app.OpenAgent(&Handoff{ID: "hof_3", To: Party{Agent: "codex"}}, false)
+	if tab != "" || !strings.Contains(msg, `say "continue"`) {
+		t.Fatalf("no-open: %q %q", msg, tab)
+	}
+	msg = app.OpenAgent(&Handoff{ID: "hof_4", To: Party{Agent: "codex"}, Checkpoint: "approve"}, true)
+	if tab != "" || !strings.Contains(msg, "ccmd approve hof_4") {
+		t.Fatalf("approve: %q %q", msg, tab)
+	}
+}
+
+func TestInboxHook(t *testing.T) {
+	srv, _ := fakeAPI(t)
+	t.Setenv("CCMD_HOME", t.TempDir())
+	t.Setenv("CCMD_URL", srv.URL)
+	t.Setenv("CCMD_PROJECT", "p")
+	var out bytes.Buffer
+	if err := run([]string{"inbox", "--hook", "--agent", "codex"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "hof_test from claude-code") {
+		t.Fatalf("note: %s", out.String())
+	}
+	t.Setenv("CCMD_URL", "http://127.0.0.1:1")
+	out.Reset()
+	if err := run([]string{"inbox", "--hook", "--agent", "codex"}, &out); err != nil || out.Len() != 0 {
+		t.Fatalf("API down: err %v, out %q", err, out.String())
+	}
+}
+
+func TestPickupWithoutAgent(t *testing.T) {
+	srv, seen := fakeAPI(t)
+	t.Setenv("CCMD_HOME", t.TempDir())
+	t.Setenv("CCMD_URL", srv.URL)
+	t.Setenv("CCMD_PROJECT", "p")
+	t.Setenv("CCMD_AGENT", "")
+	t.Setenv("CLAUDECODE", "")
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "CODEX_") {
+			t.Setenv(strings.SplitN(kv, "=", 2)[0], "")
+			os.Unsetenv(strings.SplitN(kv, "=", 2)[0])
+		}
+	}
+	var out bytes.Buffer
+	if err := run([]string{"pickup"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	last := (*seen)[len(*seen)-2] // the pickup, before the memory read
+	if !strings.Contains(last, "/pickup") || !strings.Contains(last, `"agent":"codex"`) {
+		t.Fatalf("picked up as: %v", *seen)
 	}
 }

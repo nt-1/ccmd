@@ -59,3 +59,24 @@ def test_cancel_and_missing(client):
     assert client.post(f"/v1/handoffs/{h['id']}/cancel").json()["status"] == "cancelled"
     assert client.get("/v1/handoffs/hof_nope").status_code == 404
     assert client.post("/v1/handoffs", json={"from": {"agent": "x"}, "goal": ""}).status_code == 422
+
+
+def test_plain_agent_names(client):
+    from ccmd_api.agents import accepts, canonical
+
+    assert canonical("Claude Code") == "claude-code"
+    assert canonical("ChatGPT") == "chatgpt"
+    assert canonical("agy") == "antigravity"
+    assert canonical("claude.ai") == "claude-ai"
+    assert canonical("") == "any"
+    assert accepts("claude", "claude-desktop") and not accepts("claude", "codex")
+
+    base = {"from": {"agent": "codex"}, "project": "names", "goal": "g", "done_means": "d"}
+    h = client.post("/v1/handoffs", json={**base, "to": {"agent": "Claude"}}).json()
+    assert h["to"]["agent"] == "claude"
+    # Any Claude sees it in its inbox and can pick it up; Codex cannot.
+    assert [x["id"] for x in client.get("/v1/handoffs", params={"to": "claude-desktop"}).json()] == [h["id"]]
+    assert client.get("/v1/handoffs", params={"to": "codex", "project": "names"}).json() == []
+    assert client.post(f"/v1/handoffs/{h['id']}/pickup", json={"agent": "codex"}).status_code == 409
+    r = client.post(f"/v1/handoffs/{h['id']}/pickup", json={"agent": "Claude Code"})
+    assert r.status_code == 200 and r.json()["picked_up_by"] == "claude-code"
